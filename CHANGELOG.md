@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0 — Full calendar & Photo Memories
+
+- **Open full calendar**: a big month view in its own tab (command, ⋯ menu, optional button in the sidebar calendar). Opening it again focuses the existing tab.
+- **Show images**: a day's first or last image (or the `calendar-cover` property) as the card background. Works with `|` size/caption embeds and relative paths; vault images only.
+- Navigation, month/year pickers, go-to-date field, today/selected highlight, important days and holidays, day menu, image preview.
+- Fast with large photos: only visible days load, at most 3 at a time, as small in-memory thumbnails; updates only the days that change.
+- New settings section "Full calendar" (settings version 13; old settings migrate unchanged).
+
 ## 1.1.0
 
 - Look-ahead for upcoming days can be set as low as 2 days (was 7).

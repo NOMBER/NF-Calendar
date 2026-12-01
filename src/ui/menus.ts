@@ -116,6 +116,11 @@ export function buildMainMenu(
       when: !!activeInfo,
       fn: () => plugin.applyTemplateToActiveNote(),
     },
+    openFullCalendar: {
+      title: t("cmd.openFull"),
+      icon: "calendar-days",
+      fn: () => plugin.openFullCalendar(month),
+    },
     importantList: {
       title: t("cmd.importantList"),
       icon: "star",

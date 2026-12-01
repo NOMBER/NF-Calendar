@@ -58,6 +58,9 @@ import { getNotePath, resolveTemplateFile } from "src/io/notes";
 import type CalendarPlugin from "src/main";
 import { FileSuggest } from "./fileSuggest";
 import { typeLabel } from "./labels";
+import { COVER_PICKS } from "src/core/photos";
+import type { IFullCalendarSettings } from "src/core/fullCalendar";
+import { isOneOf } from "src/core/unknown";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -96,6 +99,9 @@ export class CalendarSettingsTab extends PluginSettingTab {
     this.addPreview();
     this.addMenuPosition();
     this.addDateFieldFormat();
+
+    this.heading(t("settings.fullSection"), "full", t("nav.full"));
+    this.addFullCalendar();
 
     this.heading(t("settings.importantSection"), "important", t("nav.important"));
     this.addUpcoming();
@@ -306,6 +312,7 @@ export class CalendarSettingsTab extends PluginSettingTab {
       prevDaily: t("cmd.prevDaily"),
       nextDaily: t("cmd.nextDaily"),
       applyTemplate: t("cmd.applyTemplate"),
+      openFullCalendar: t("cmd.openFull"),
       importantList: t("cmd.importantList"),
       statistics: t("cmd.statistics"),
       openRandomSaved: t("menuItem.openRandomSaved"),
@@ -413,6 +420,37 @@ export class CalendarSettingsTab extends PluginSettingTab {
 
   private addConfirm(): void {
     this.toggle(t("settings.confirm"), t("settings.confirmDesc"), "shouldConfirmBeforeCreate");
+  }
+
+  private addFullCalendar(): void {
+    const fc = () => this.options.fullCalendar;
+    const write = (patch: Partial<IFullCalendarSettings>) =>
+      this.write((o) => ({ fullCalendar: { ...o.fullCalendar, ...patch } }));
+    this.containerEl.createEl("p", { cls: "setting-item-description", text: t("settings.fullSectionDesc") });
+    const toggle = (name: I18nKey, desc: I18nKey, key: "showImages" | "rememberImages" | "useCoverProperty" | "showOpenButton") =>
+      new Setting(this.containerEl)
+        .setName(t(name))
+        .setDesc(t(desc))
+        .addToggle((tg) => {
+          tg.setValue(fc()[key]);
+          tg.onChange((v) => launch(() => write({ [key]: v })));
+        });
+    toggle("settings.fullShowImages", "settings.fullShowImagesDesc", "showImages");
+    toggle("settings.fullRemember", "settings.fullRememberDesc", "rememberImages");
+    new Setting(this.containerEl)
+      .setName(t("settings.fullCoverPick"))
+      .setDesc(t("settings.fullCoverPickDesc"))
+      .addDropdown((d) => {
+        for (const p of COVER_PICKS) {
+          d.addOption(p, t(`coverPick.${p}`));
+        }
+        d.setValue(fc().coverPick);
+        d.onChange((v) => {
+          if (isOneOf(v, COVER_PICKS)) launch(() => write({ coverPick: v }));
+        });
+      });
+    toggle("settings.fullCoverProperty", "settings.fullCoverPropertyDesc", "useCoverProperty");
+    toggle("settings.fullButton", "settings.fullButtonDesc", "showOpenButton");
   }
 
   private addPreview(): void {
