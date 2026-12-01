@@ -4,7 +4,8 @@ import { FileView, Notice, Platform, Plugin, TFile, getLanguage as getObsidianLa
 import type { App, Modal, TAbstractFile, WorkspaceLeaf } from "obsidian";
 import { get } from "svelte/store";
 
-import { VIEW_TYPE_CALENDAR } from "./constants";
+import { VIEW_TYPE_CALENDAR, VIEW_TYPE_FULL_CALENDAR } from "./constants";
+import { SingletonOpener } from "src/core/fullCalendar";
 import {
   adjacentDate,
   contextDate,
@@ -70,6 +71,7 @@ import { StatsModal } from "src/ui/modals/stats";
 import { CalendarSettingsTab } from "src/ui/settingsTab";
 import { activeFile, dailyNotes, monthlyNotes, settings, weeklyNotes, bindApp } from "src/ui/stores";
 import CalendarView from "src/ui/view";
+import FullCalendarView from "src/ui/fullCalendar";
 
 declare global {
   interface Window {
@@ -143,6 +145,7 @@ export default class CalendarPlugin extends Plugin {
     }
 
     this.registerView(VIEW_TYPE_CALENDAR, (leaf: WorkspaceLeaf) => new CalendarView(leaf, this));
+    this.registerView(VIEW_TYPE_FULL_CALENDAR, (leaf: WorkspaceLeaf) => new FullCalendarView(leaf, this));
     this.registerCommands();
     this.addSettingTab(new CalendarSettingsTab(this.app, this));
 
@@ -311,6 +314,7 @@ export default class CalendarPlugin extends Plugin {
       () => this.initLeaf(),
       () => this.app.workspace.getLeavesOfType(VIEW_TYPE_CALENDAR).length === 0,
     );
+    cmd("open-full-calendar", t("cmd.openFull"), () => this.openFullCalendar());
     cmd("open-yesterday-daily-note", t("cmd.openYesterday"), () => this.openDailyNoteForOffset(-1));
     cmd("open-today-daily-note", t("cmd.openToday"), () => this.openDailyNoteForOffset(0));
     cmd("open-tomorrow-daily-note", t("cmd.openTomorrow"), () => this.openDailyNoteForOffset(1));
@@ -389,6 +393,34 @@ export default class CalendarPlugin extends Plugin {
   getView(): CalendarView | null {
     const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_CALENDAR)[0];
     return leaf?.view instanceof CalendarView ? leaf.view : null;
+  }
+
+  private fullOpener = new SingletonOpener<WorkspaceLeaf>(
+    () => this.app.workspace.getLeavesOfType(VIEW_TYPE_FULL_CALENDAR)[0],
+    async () => {
+      const leaf = this.app.workspace.getLeaf("tab");
+      await leaf.setViewState({ type: VIEW_TYPE_FULL_CALENDAR, active: true });
+      return leaf;
+    },
+  );
+
+  /**
+   * Full calendar tab: an open one is focused (never a duplicate), else a
+   * new tab in the main area. Starts at `month` (default: the sidebar
+   * calendar's month) when given or newly created.
+   */
+  async openFullCalendar(month?: Moment): Promise<void> {
+    try {
+      const { leaf, created } = await this.fullOpener.open();
+      await this.app.workspace.revealLeaf(leaf);
+      this.app.workspace.setActiveLeaf(leaf, { focus: true });
+      const start = month ?? (created ? this.getView()?.displayedMonth() : undefined);
+      if (start && leaf.view instanceof FullCalendarView) {
+        leaf.view.goToMonth(start);
+      }
+    } catch (err) {
+      console.error("[NF-Calendar] failed to open full calendar", err);
+    }
   }
 
   initLeaf(): void {

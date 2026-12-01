@@ -481,6 +481,39 @@ const en = {
   "menuPos.titleLeft": "Before the month title",
   "menuPos.titleRight": "After the year",
   "menuPos.toolbar": "Separate row above calendar",
+  // full calendar (1.2.0)
+  "view.fullTitle": "Full calendar",
+  "cmd.openFull": "Open full calendar",
+  "full.prev": "Previous month",
+  "full.next": "Next month",
+  "full.today": "Today",
+  "full.month": "Month",
+  "full.year": "Year",
+  "full.goTo": "Go to date",
+  "full.showImages": "Show images",
+  "full.zoom": "View image",
+  "full.openNote": "Open note",
+  "full.hasNote": "Has a note",
+  "full.cover": "Cover of {date}",
+  "full.holidays": "Holidays",
+  "settings.fullSection": "Full calendar",
+  "settings.fullSectionDesc":
+    "A big month view in its own tab (command “Open full calendar” or the ⋯ menu). Maximize it or move it to a new window with Obsidian's usual tab controls.",
+  "nav.full": "Full calendar",
+  "settings.fullShowImages": "Show images",
+  "settings.fullShowImagesDesc":
+    "Photo Memories: a day shows an image from its daily note as the card background. Only images stored in the vault are used.",
+  "settings.fullRemember": "Remember the photo toggle",
+  "settings.fullRememberDesc": "The “Show images” button in the full calendar also changes the setting above.",
+  "settings.fullCoverPick": "Which image",
+  "settings.fullCoverPickDesc": "When a note has several images.",
+  "coverPick.first": "First in the note",
+  "coverPick.last": "Last in the note",
+  "settings.fullCoverProperty": "Use the calendar-cover property",
+  "settings.fullCoverPropertyDesc":
+    "A note property calendar-cover: \"Attachments/photo.webp\" picks the image by hand; if the file is missing, the usual choice is used.",
+  "settings.fullButton": "Button in the sidebar calendar",
+  "settings.fullButtonDesc": "A small button next to ⋯ that opens the full calendar.",
 };
 
 export type I18nKey = keyof typeof en;
@@ -950,6 +983,38 @@ const ru: Record<I18nKey, string> = {
   "menuPos.titleLeft": "Перед названием месяца",
   "menuPos.titleRight": "После года",
   "menuPos.toolbar": "Отдельной строкой над календарём",
+  "view.fullTitle": "Полный календарь",
+  "cmd.openFull": "Открыть полный календарь",
+  "full.prev": "Предыдущий месяц",
+  "full.next": "Следующий месяц",
+  "full.today": "Сегодня",
+  "full.month": "Месяц",
+  "full.year": "Год",
+  "full.goTo": "Перейти к дате",
+  "full.showImages": "Показывать изображения",
+  "full.zoom": "Посмотреть изображение",
+  "full.openNote": "Открыть заметку",
+  "full.hasNote": "Есть заметка",
+  "full.cover": "Обложка за {date}",
+  "full.holidays": "Праздники",
+  "settings.fullSection": "Полный календарь",
+  "settings.fullSectionDesc":
+    "Большой календарь месяца в отдельной вкладке (команда «Открыть полный календарь» или меню ⋯). Развернуть его или вынести в отдельное окно можно обычными средствами Obsidian.",
+  "nav.full": "Полный календарь",
+  "settings.fullShowImages": "Показывать изображения",
+  "settings.fullShowImagesDesc":
+    "Фото-воспоминания: на карточке дня фоном показывается картинка из его ежедневной заметки. Берутся только файлы из хранилища.",
+  "settings.fullRemember": "Запоминать переключатель фото",
+  "settings.fullRememberDesc": "Кнопка «Показывать изображения» в полном календаре меняет и эту настройку.",
+  "settings.fullCoverPick": "Какую картинку брать",
+  "settings.fullCoverPickDesc": "Если в заметке их несколько.",
+  "coverPick.first": "Первую в заметке",
+  "coverPick.last": "Последнюю в заметке",
+  "settings.fullCoverProperty": "Учитывать свойство calendar-cover",
+  "settings.fullCoverPropertyDesc":
+    "Свойство заметки calendar-cover: \"Attachments/photo.webp\" задаёт картинку вручную; если файла нет, картинка выбирается как обычно.",
+  "settings.fullButton": "Кнопка в боковом календаре",
+  "settings.fullButtonDesc": "Маленькая кнопка рядом с ⋯, открывает полный календарь.",
 };
 
 export const DICTIONARIES: Record<"en" | "ru", Record<I18nKey, string>> = { en, ru };

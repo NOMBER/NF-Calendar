@@ -105,7 +105,7 @@ describe("menu items", () => {
   });
 
   it("settings v6 -> v7 migration adds the default menu; stored menu sanitized", () => {
-    expect(SETTINGS_VERSION).toBe(12);
+    expect(SETTINGS_VERSION).toBe(13);
     const m = migrateSettings({ settingsVersion: 6, showHolidayMarks: false });
     expect(m.migratedFrom).toBe(6);
     expect(m.settings.menuItems).toEqual(defaultMenuItems());

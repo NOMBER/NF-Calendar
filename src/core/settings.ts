@@ -32,8 +32,10 @@ import type { ImportantDays, IImportantEvent, UpcomingFilter } from "./important
 import { EMPTY_WEEKDAY_TEMPLATES, WEEKDAY_KEYS, newRuleId, sanitizeCondition } from "./rules";
 import type { ITemplateRule, IWeekdayTemplates } from "./rules";
 import { isOneOf, isRecord } from "./unknown";
+import { defaultFullCalendarSettings, sanitizeFullCalendar } from "./fullCalendar";
+import type { IFullCalendarSettings } from "./fullCalendar";
 
-export const SETTINGS_VERSION = 12;
+export const SETTINGS_VERSION = 13;
 
 /**
  * Open today's note on startup only when the plugin was loaded as part of
@@ -145,6 +147,8 @@ export interface ISettings {
   /** v8 (2.7.0): random note defaults (command + navigator start values). */
   random: IRandomPrefs;
   statsView: IStatsView;
+  /** v13 (1.2.0): full calendar tab and Photo Memories. */
+  fullCalendar: IFullCalendarSettings;
 }
 
 export function defaultPeriodic(g: Granularity, enabled: boolean): IPeriodicConfig {
@@ -187,6 +191,7 @@ export function makeDefaultSettings(): ISettings {
     menuItems: defaultMenuItems(),
     random: defaultRandomPrefs(),
     statsView: { mode: "table", metric: "words", kind: "bar" },
+    fullCalendar: defaultFullCalendarSettings(),
   };
 }
 
@@ -495,6 +500,8 @@ export function migrateSettings(
     missingFromOpenNote: r.missingFromOpenNote !== false,
     statsView: sanitizeStatsView(r.statsView),
     lastOrganize: sanitizeJournal(r.lastOrganize, configDir),
+    // v13 (1.2.0): new field; older data gets the defaults.
+    fullCalendar: sanitizeFullCalendar(r.fullCalendar),
   };
   return { settings, migratedFrom: version < SETTINGS_VERSION ? version : null };
 }
