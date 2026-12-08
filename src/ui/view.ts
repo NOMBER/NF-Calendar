@@ -39,6 +39,7 @@ export default class CalendarView extends ItemView {
   private toolbarEl: HTMLElement;
   private calendarEl: HTMLElement;
   private menuButton: HTMLElement;
+  private fullButton: HTMLElement | null = null;
   private upcomingEl: HTMLElement;
   private preview: TemplatePreview;
 
@@ -120,6 +121,16 @@ export default class CalendarView extends ItemView {
       showMainMenu(this.plugin, this.displayedMonth(), e, { toggle: true });
     });
 
+    this.fullButton = createEl("button", {
+      cls: "clickable-icon cwt-menu-button cwt-full-button",
+      attr: { "aria-label": t("cmd.openFull") },
+    });
+    setIcon(this.fullButton, "maximize-2");
+    this.fullButton.addEventListener("click", () => {
+      this.preview.hide();
+      void this.plugin.openFullCalendar(this.displayedMonth());
+    });
+
     const calendarEl = root.createDiv("cwt-calendar");
     this.calendarEl = calendarEl;
     this.calendar = new Calendar({
@@ -138,7 +149,8 @@ export default class CalendarView extends ItemView {
     applyColorVarsIn(this.containerEl);
     // Put the button back if the calendar ever re-creates its header.
     const observer = new MutationObserver(() => {
-      if (!this.menuButton.isConnected) {
+      const wantFull = !!this.settings?.fullCalendar?.showOpenButton;
+      if (!this.menuButton.isConnected || (wantFull && !this.fullButton?.isConnected)) {
         this.placeMenuButton();
       }
       applyColorVarsIn(this.containerEl);
@@ -192,8 +204,37 @@ export default class CalendarView extends ItemView {
     this.renderUpcoming();
   }
 
-  /** Put the ⋯ button where the setting says (falls back to the toolbar). */
   private placeMenuButton(): void {
+    this.placeMenuButtonOnly();
+    this.placeFullButton();
+  }
+
+  /** Optional "open full calendar" button, just before ⋯ (off by default: sidebar unchanged). */
+  private placeFullButton(): void {
+    const fb = this.fullButton;
+    if (!fb || !this.calendarEl) {
+      return;
+    }
+    if (!this.settings?.fullCalendar?.showOpenButton) {
+      fb.detach();
+      return;
+    }
+    const btn = this.menuButton;
+    if (btn && !btn.hidden && btn.parentElement) {
+      btn.before(fb);
+    } else {
+      const right = this.calendarEl.querySelector(".nav .right-nav");
+      if (right) {
+        right.append(fb);
+      } else {
+        fb.detach();
+      }
+    }
+    fb.toggleClass("cwt-in-nav", fb.parentElement !== this.toolbarEl);
+  }
+
+  /** Put the ⋯ button where the setting says (falls back to the toolbar). */
+  private placeMenuButtonOnly(): void {
     if (!this.menuButton || !this.calendarEl || !this.toolbarEl) {
       return;
     }

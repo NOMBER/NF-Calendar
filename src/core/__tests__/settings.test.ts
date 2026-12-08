@@ -157,7 +157,7 @@ describe("v3 (2.2.0) migration", () => {
       templateRules: rules,
     });
     expect(migratedFrom).toBe(2);
-    expect(settings.settingsVersion).toBe(12);
+    expect(settings.settingsVersion).toBe(14);
     expect(settings.templateRules).toEqual(rules);
     expect(settings.holidaysFolder).toBe("");
     expect(settings.holidayDateOrder).toBe("dayFirst");
@@ -258,8 +258,8 @@ describe("2.5.1: grid display switches", () => {
 describe("2.7.0 migration (v8)", () => {
   it("v7 data gets random defaults; hidden menu position accepted", () => {
     const { settings } = migrateSettings({ settingsVersion: 7, menuPosition: "hidden" });
-    expect(SETTINGS_VERSION).toBe(12);
-    expect(settings.settingsVersion).toBe(12);
+    expect(SETTINGS_VERSION).toBe(14);
+    expect(settings.settingsVersion).toBe(14);
     expect(settings.menuPosition).toBe("hidden");
     expect(settings.random).toEqual({
       ranges: [{ kind: "all", days: 30, from: "", to: "", month: 1, year: 0 }],
@@ -284,7 +284,7 @@ describe("v11 (2.10.0): folderLayout", () => {
     });
     expect(a.daily.folderLayout).toBe("year");
     expect("yearFolders" in a.daily).toBe(false);
-    expect(a.settingsVersion).toBe(12);
+    expect(a.settingsVersion).toBe(14);
 
     const { settings: b } = migrateSettings({
       settingsVersion: 11,
@@ -312,7 +312,7 @@ describe("v12 (2.12.0): multi-range random", () => {
       settingsVersion: 11,
       random: { kind: "lastDays", days: 14, from: "", to: "", skipEmpty: true },
     });
-    expect(settings.settingsVersion).toBe(12);
+    expect(settings.settingsVersion).toBe(14);
     expect(settings.random.ranges).toHaveLength(1);
     expect(settings.random.ranges[0]).toMatchObject({ kind: "lastDays", days: 14 });
     expect(settings.random.skipEmpty).toBe(true);

@@ -29,6 +29,18 @@ Click a day to open or create its daily note (Ctrl/Cmd+click opens it in a new p
 - Hover an empty day to preview which template would be used, and the first lines of that file
 - Language: Auto / English / Русский (Auto follows Obsidian)
 
+## Full calendar & Photo Memories
+
+**Open full calendar** (command palette or the ⋯ menu) opens a big month view in its own tab. Maximize it or move it to a new window with Obsidian's usual tab controls.
+
+- ‹ Today ›, month and year pickers, and a "go to date" field; click the title for the Go to date window
+- Click a day to open or create its note (Ctrl/Cmd+click: new pane), right-click for the day menu
+- **Show images**: each day shows a picture from its daily note as the card background, with the day number on top
+- First or last image of the note (setting), or set one by hand with a property `calendar-cover: "Attachments/photo.webp"`
+- Supports `![[photo.webp]]`, `![[photo.webp|300]]`, `![[Attachments/photo.png|500]]`, `![[photo.jpg|caption]]`, `![](photo.jpg)` and relative paths; formats webp, png, jpg, jpeg, gif
+- The ⤢ button on a photo shows it bigger without opening the note
+- Only images stored in the vault are used; notes and images are never changed, and nothing is created just by looking
+
 ## Go to date
 
 Click the month title (for example "Nov 2026") to switch year, pick a month, or type a specific day. Works on mobile too. Right-click the title still opens the main menu.
@@ -224,6 +236,7 @@ On the first start after an upgrade, the plugin **once** imports the folder, for
 - "Insert at beginning" with a template that has its own frontmatter can produce a second `---` block inside the note.
 - The Periodic Notes 1.0 beta format (calendar sets) is not supported by the import; Periodic Notes 0.x and the core Daily Notes plugin are.
 - Quarterly and yearly notes are not supported.
+- Photo Memories makes small thumbnails in memory only (nothing is saved to the vault). Where the device cannot make them, full images load lazily instead.
 
 ## Security
 
