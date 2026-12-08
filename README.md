@@ -9,7 +9,7 @@ This is a fork of [Calendar](https://github.com/liamcain/obsidian-calendar-plugi
 the MIT license (see [LICENSE](LICENSE)). All credit for the original calendar view goes to him; the original README is
 kept in [README.original.md](README.original.md).
 
-- Plugin id: `nf-calendar`, version 1.0.1
+- Plugin id: `nf-calendar`, version 1.2.0
 - Requires Obsidian **1.8.7+**, works on desktop and mobile
 - Interface in **English and Russian**
 - Source and releases: [github.com/NOMBER/NF-Calendar](https://github.com/NOMBER/NF-Calendar)
@@ -31,15 +31,38 @@ Click a day to open or create its daily note (Ctrl/Cmd+click opens it in a new p
 
 ## Full calendar & Photo Memories
 
-**Open full calendar** (command palette or the ⋯ menu) opens a big month view in its own tab. Maximize it or move it to a new window with Obsidian's usual tab controls.
+Added in [1.2.0](https://github.com/NOMBER/NF-Calendar/releases/tag/1.2.0).
+
+**Open full calendar** (command palette or the ⋯ menu) opens a big month view in its own Obsidian tab. Maximize it or move it to a new window with Obsidian's usual tab controls.
+
+**Full calendar**
 
 - ‹ Today ›, month and year pickers, and a "go to date" field; click the title for the Go to date window
 - Click a day to open or create its note (Ctrl/Cmd+click: new pane), right-click for the day menu
+- Follows the week start and language settings; today, the selected day and important days / holidays are marked
+- Days of adjacent months are faded. **Dim days of adjacent months** in the settings sets how much, 0–90 % (default 65 %); the current month is never dimmed, and numbers and buttons stay readable
+
+**Photo Memories**
+
 - **Show images**: each day shows a picture from its daily note as the card background, with the day number on top
-- First or last image of the note (setting), or set one by hand with a property `calendar-cover: "Attachments/photo.webp"`
-- Supports `![[photo.webp]]`, `![[photo.webp|300]]`, `![[Attachments/photo.png|500]]`, `![[photo.jpg|caption]]`, `![](photo.jpg)` and relative paths; formats webp, png, jpg, jpeg, gif
-- The ⤢ button on a photo shows it bigger without opening the note
-- Only images stored in the vault are used; notes and images are never changed, and nothing is created just by looking
+- Automatically the first or last image of the note (setting)
+- Supports `![[photo.webp]]`, `![[photo.webp|300]]`, `![[photo.webp|300x200]]`, `![[Attachments/photo.png|500]]`, `![[photo.jpg|caption]]`, `![](photo.jpg)` and relative paths; formats webp, png, jpg, jpeg, gif
+- Photos load lazily (only visible days, a few at a time) as small thumbnails kept in memory only; nothing is saved to the vault
+
+**Day gallery**
+
+- A day whose note has 2 or more different photos gets a small badge with the count
+- The badge (or ⤢ on a photo) opens the day's gallery without opening the note: a large image, ‹ › buttons, a counter like "2 / 5" and thumbnails
+- Switch photos with the buttons, the Left/Right arrow keys or the thumbnails; swipe on mobile; Esc closes
+- **Set as day cover** saves the shown photo in the note's `calendar-cover` property, for example `calendar-cover: "[[Attachments/photo.webp]]"`. Only this property changes
+- **Restore automatic choice** removes `calendar-cover`, and the first or last image is used again. The day card updates right away
+- You can also write `calendar-cover` by hand
+
+**Privacy**
+
+Photos stay in your local Obsidian vault. The plugin does not make network requests for them and does not upload them to any service. Only images stored in the vault are used; images from web links are skipped. Notes and image files are never changed by viewing; the note's `calendar-cover` changes only when you press one of the two cover buttons.
+
+Works in light and dark themes and on mobile.
 
 ## Go to date
 
@@ -214,13 +237,25 @@ Jumps to the nearest *existing* daily note before or after the open one. Gaps ar
 
 ## Installation
 
-The plugin is **not yet in the Obsidian community plugin catalog**. Install it from [GitHub Releases](https://github.com/NOMBER/NF-Calendar/releases):
+NF-Calendar is available in the **Obsidian community plugins**.
 
-0. **Upgrading from an earlier test build** (plugin id `calendar-weekday-templates`, named "Calendar (Weekday Templates)"): disable it and delete the folder `<your vault>/.obsidian/plugins/calendar-weekday-templates/` first. This release uses the id `nf-calendar`; settings from the old id are not migrated, so set them again.
-1. Download `nf-calendar.zip` (or `main.js`, `manifest.json` and `styles.css`) from the [latest release](https://github.com/NOMBER/NF-Calendar/releases/latest).
-2. Unzip it into `<your vault>/.obsidian/plugins/`. You should get a folder `nf-calendar/` with the three files.
+**From Obsidian (recommended)**
+
+1. Open **Settings → Community plugins** and turn off Restricted mode if needed.
+2. Click **Browse**, search for **NF-Calendar**, then **Install** and **Enable**.
+
+**Manually from GitHub**
+
+1. Download `main.js`, `manifest.json` and `styles.css` (or the zip) from [GitHub Releases](https://github.com/NOMBER/NF-Calendar/releases).
+2. Put them into `<your vault>/.obsidian/plugins/nf-calendar/`.
 3. Restart Obsidian, or click "Reload plugins" under Community plugins, then enable **NF-Calendar**.
-4. It is best to disable the original Calendar. Once this plugin is set up, Daily Notes and Periodic Notes can be disabled too.
+
+Requires Obsidian **1.8.7** or newer.
+
+**Notes**
+
+- It is best to disable the original Calendar. Once this plugin is set up, Daily Notes and Periodic Notes can be disabled too.
+- **Upgrading from an earlier test build** (plugin id `calendar-weekday-templates`, named "Calendar (Weekday Templates)"): disable it and delete the folder `<your vault>/.obsidian/plugins/calendar-weekday-templates/` first. Settings from the old id are not migrated, so set them again.
 
 On the first start after an upgrade, the plugin **once** imports the folder, format, and template from the core Daily Notes and Periodic Notes plugins (if they were configured), plus older weekday templates. After that it no longer reads other plugins' settings. On a fresh install, the import only runs when you click **Import from Daily Notes / Periodic Notes**.
 
@@ -242,7 +277,7 @@ On the first start after an upgrade, the plugin **once** imports the folder, for
 
 - Folders, file name formats, and template paths are checked so they cannot point outside the vault or into `.obsidian`
 - The plugin writes only through Obsidian's vault API and does not contact the network
-- Existing notes are never overwritten; the only way to change one is **Apply template**, after you pick an action
+- Existing notes are never overwritten. They change only by your action: **Apply template** (after you pick an action), or **Set as day cover** / **Restore automatic choice** in the day gallery, which change only the `calendar-cover` property
 
 More detail is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (in Russian).
 
