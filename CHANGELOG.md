@@ -6,7 +6,9 @@
 - **Show images**: a day's first or last image (or the `calendar-cover` property) as the card background. Works with `|` size/caption embeds and relative paths; vault images only.
 - Navigation, month/year pickers, go-to-date field, today/selected highlight, important days and holidays, day menu, image preview.
 - Fast with large photos: only visible days load, at most 3 at a time, as small in-memory thumbnails; updates only the days that change.
-- New settings section "Full calendar" (settings version 13; old settings migrate unchanged).
+- **Day gallery**: days with 2+ photos get a badge with the count; it opens all photos of the day (‹ ›, arrow keys, swipe, counter, thumbnails) without opening the note. **Set as day cover** writes `calendar-cover` (only that property); **Restore automatic choice** removes it.
+- **Dim days of adjacent months**: 0–90 % (default 65 %); numbers and buttons stay readable.
+- New settings section "Full calendar" (settings version 14; old settings migrate unchanged).
 
 ## 1.1.0
 

@@ -514,6 +514,16 @@ const en = {
     "A note property calendar-cover: \"Attachments/photo.webp\" picks the image by hand; if the file is missing, the usual choice is used.",
   "settings.fullButton": "Button in the sidebar calendar",
   "settings.fullButtonDesc": "A small button next to ⋯ that opens the full calendar.",
+  "gallery.prev": "Previous photo",
+  "gallery.next": "Next photo",
+  "gallery.thumbs": "Photos of the day",
+  "gallery.badge": "Photos of the day: {count}",
+  "gallery.setCover": "Set as day cover",
+  "gallery.isCover": "Day cover",
+  "gallery.restoreAuto": "Restore automatic choice",
+  "gallery.saveFailed": "Could not save the day cover.",
+  "settings.fullDim": "Dim days of adjacent months",
+  "settings.fullDimDesc": "0% = no extra dimming. Only days outside the shown month; numbers stay readable.",
 };
 
 export type I18nKey = keyof typeof en;
@@ -1015,6 +1025,16 @@ const ru: Record<I18nKey, string> = {
     "Свойство заметки calendar-cover: \"Attachments/photo.webp\" задаёт картинку вручную; если файла нет, картинка выбирается как обычно.",
   "settings.fullButton": "Кнопка в боковом календаре",
   "settings.fullButtonDesc": "Маленькая кнопка рядом с ⋯, открывает полный календарь.",
+  "gallery.prev": "Предыдущее фото",
+  "gallery.next": "Следующее фото",
+  "gallery.thumbs": "Фото дня",
+  "gallery.badge": "Фото дня: {count}",
+  "gallery.setCover": "Сделать обложкой дня",
+  "gallery.isCover": "Обложка дня",
+  "gallery.restoreAuto": "Вернуть автоматический выбор",
+  "gallery.saveFailed": "Не удалось сохранить обложку дня.",
+  "settings.fullDim": "Затемнение дней соседних месяцев",
+  "settings.fullDimDesc": "0% — без дополнительного затемнения. Только дни вне показанного месяца; числа остаются читаемыми.",
 };
 
 export const DICTIONARIES: Record<"en" | "ru", Record<I18nKey, string>> = { en, ru };

@@ -1196,8 +1196,20 @@
   background-color: var(--background-secondary);
 }
 
-.cwt-fc-day.is-other-month {
-  opacity: 0.45;
+/* Neighbour months: a page-coloured veil over background / photo (setting 0–90 %);
+   number, labels and buttons sit above it and stay readable. */
+.cwt-fc-day.is-other-month::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background-color: var(--background-primary);
+  opacity: var(--cwt-fc-dim, 0.65);
+  pointer-events: none;
+}
+
+.cwt-fc-day.is-other-month:not(.has-photo) .cwt-fc-num {
+  color: var(--text-muted);
 }
 
 .cwt-fc-day.is-selected {
@@ -1420,4 +1432,138 @@
   font-size: var(--font-ui-smaller);
   color: var(--text-muted);
   overflow-wrap: anywhere;
+}
+
+/* Day gallery badge (2+ photos) */
+.cwt-fc-gallery {
+  position: absolute;
+  left: var(--size-4-1);
+  bottom: var(--size-4-1);
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: auto;
+  padding: 1px 6px;
+  font-size: var(--font-ui-smaller);
+  color: #fff;
+  background-color: rgba(0, 0, 0, 0.45);
+  border-radius: var(--radius-s);
+  box-shadow: none;
+}
+
+.cwt-fc-gallery:hover,
+.cwt-fc-gallery:focus-visible {
+  background-color: rgba(0, 0, 0, 0.65);
+}
+
+.cwt-fc-gallery-icon {
+  display: inline-flex;
+}
+
+.cwt-fc-gallery-icon svg {
+  width: 12px;
+  height: 12px;
+}
+
+.is-phone .cwt-fc-gallery {
+  padding: 0 3px;
+}
+
+/* Gallery modal */
+.cwt-gallery-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--size-4-2);
+}
+
+.cwt-gallery-stage .cwt-image-modal-img {
+  max-height: 65vh;
+  min-width: 0;
+}
+
+.cwt-gallery-nav {
+  flex: 0 0 auto;
+}
+
+.cwt-gallery-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-4-2);
+  margin-top: var(--size-4-3);
+}
+
+.cwt-gallery-counter {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.cwt-gallery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-4-2);
+}
+
+.cwt-gallery-thumbs {
+  display: flex;
+  gap: var(--size-4-2);
+  margin-top: var(--size-4-3);
+  overflow-x: auto;
+  padding-bottom: var(--size-4-1);
+}
+
+.cwt-gallery-thumb {
+  flex: 0 0 auto;
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--radius-s);
+  border: 2px solid transparent;
+  background-color: var(--background-modifier-hover);
+}
+
+.cwt-gallery-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cwt-gallery-thumb.is-active {
+  border-color: var(--interactive-accent);
+}
+
+.cwt-gallery-thumb.is-cover {
+  box-shadow: 0 0 0 2px var(--color-yellow, #e0ac00);
+}
+
+.is-phone .cwt-gallery-thumb {
+  width: 48px;
+  height: 48px;
+}
+
+.is-phone .cwt-gallery-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
+  background-color: rgba(0, 0, 0, 0.35);
+  color: #fff;
+}
+
+.is-phone .cwt-gallery-nav.is-prev {
+  left: 0;
+}
+
+.is-phone .cwt-gallery-nav.is-next {
+  right: 0;
+}
+
+.cwt-fc-day.has-photo .cwt-fc-labels {
+  margin-bottom: 1.6em;
 }

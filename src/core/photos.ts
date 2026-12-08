@@ -155,6 +155,10 @@ export interface ICoverEntry {
   /** Vault path of the cover image, or null (no image). */
   cover: string | null;
   broken: boolean;
+  /** 1.2.0 gallery: every unique image of the note, in note order. */
+  images?: string[];
+  /** `calendar-cover` is set and resolves (the gallery offers "restore automatic"). */
+  coverSet?: boolean;
 }
 
 /** Cover per daily note path. Only the visible grid is kept (see retain). */
@@ -183,9 +187,9 @@ export class CoverCache<E extends ICoverEntry = ICoverEntry> {
     return this.dropWhere((e) => e.broken);
   }
 
-  /** An image was deleted, renamed away or modified: drop the notes that show it. */
+  /** An image was deleted, renamed away or modified: drop the notes that show or list it. */
   onImageRemoved(imagePath: string): string[] {
-    return this.dropWhere((e) => e.cover === imagePath);
+    return this.dropWhere((e) => e.cover === imagePath || !!e.images?.includes(imagePath));
   }
 
   /** Keep only these notes (the displayed month); the rest is freed. */
@@ -326,4 +330,81 @@ export function thumbSize(w: number, h: number, target: number): { w: number; h:
   let scale = Math.min(1, target / Math.min(w, h));
   if (Math.max(w, h) * scale > target * 3) scale = (target * 3) / Math.max(w, h);
   return { w: Math.max(1, Math.round(w * scale)), h: Math.max(1, Math.round(h * scale)) };
+}
+
+/**
+ * Every unique local image embedded in a note, in note order (gallery).
+ * Same rules as pickCover: `|size` / captions / "#" stripped, relative
+ * paths, no external links, supported formats only; duplicates (the same
+ * file embedded twice, even via different link texts) are listed once.
+ */
+export function collectImages<T>(opts: {
+  embeds: readonly IEmbedRef[] | null | undefined;
+  resolve: (path: string) => T | null;
+  key: (file: T) => string;
+}): T[] {
+  const list = (opts.embeds ?? [])
+    .map((e, i) => ({ e, i }))
+    .sort((a, b) => (a.e.offset ?? a.i) - (b.e.offset ?? b.i) || a.i - b.i);
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const { e } of list) {
+    if (isExternalLink(e.link)) continue;
+    const path = embedLinkPath(e.link);
+    if (!path || isExternalLink(path) || !isImageExtension(extOf(path))) continue;
+    const file = opts.resolve(path);
+    if (!file) continue;
+    const k = opts.key(file);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(file);
+  }
+  return out;
+}
+
+/** Gallery index after a step, wrapping around both ends. */
+export function galleryStep(index: number, delta: number, count: number): number {
+  if (count <= 0) return 0;
+  return (((index + delta) % count) + count) % count;
+}
+
+/** Automatic cover among the gallery images (first / last), as without `calendar-cover`. */
+export function autoCover<T>(images: readonly T[], pick: CoverPick): T | null {
+  if (!images.length) return null;
+  return pick === "last" ? images[images.length - 1] : images[0];
+}
+
+/**
+ * Value written to `calendar-cover` for a vault image: a wikilink to the full
+ * path (Obsidian keeps it right when the file is renamed). A path with
+ * characters that cannot sit inside [[...]] is stored as a plain path.
+ * Both forms are read back by coverPropertyLink.
+ */
+export function coverValue(imagePath: string): string {
+  return /[[\]|#^]/.test(imagePath) ? imagePath : `[[${imagePath}]]`;
+}
+
+/**
+ * Change only `calendar-cover` in a front matter object (the callback of
+ * fileManager.processFrontMatter); `null` removes it. Other keys untouched.
+ */
+export function applyCover(frontmatter: Record<string, unknown>, imagePath: string | null): void {
+  if (imagePath === null) {
+    delete frontmatter[COVER_PROPERTY];
+  } else {
+    frontmatter[COVER_PROPERTY] = coverValue(imagePath);
+  }
+}
+
+/** Neighbour-month dimming in percent, clamped to 0..90 (missing / invalid: 65). */
+export const DIM_DEFAULT = 65;
+export const DIM_MAX = 90;
+export function clampDim(v: unknown): number {
+  if (typeof v !== "number" || !Number.isFinite(v)) return DIM_DEFAULT;
+  return Math.min(DIM_MAX, Math.max(0, Math.round(v)));
+}
+
+/** CSS opacity of the overlay that fades neighbour-month days ("0.65"). */
+export function dimOpacity(percent: unknown): string {
+  return String(clampDim(percent) / 100);
 }

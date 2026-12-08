@@ -6,7 +6,7 @@
 import { TFile, normalizePath } from "obsidian";
 import type { App } from "obsidian";
 
-import { COVER_PROPERTY, LruCache, coverPropertyLink, pickCover, resolveImagePath, thumbSize } from "src/core/photos";
+import { COVER_PROPERTY, LruCache, applyCover, collectImages, coverPropertyLink, pickCover, resolveImagePath, thumbSize } from "src/core/photos";
 import type { CoverPick, ICoverEntry } from "src/core/photos";
 
 /** Image file in the vault for a link written in `note`, or null. */
@@ -35,13 +35,28 @@ export function findCover(
   }
   const fm: unknown = cache.frontmatter;
   const prop = useProperty && fm && typeof fm === "object" ? (fm as Record<string, unknown>)[COVER_PROPERTY] : null;
-  const res = pickCover<TFile>({
-    embeds: (cache.embeds ?? []).map((e) => ({ link: e.link, offset: e.position?.start?.offset })),
-    pick,
-    property: coverPropertyLink(prop),
-    resolve: (p) => resolveImageLink(app, note, p),
+  const embeds = (cache.embeds ?? []).map((e) => ({ link: e.link, offset: e.position?.start?.offset }));
+  const resolve = (p: string) => resolveImageLink(app, note, p);
+  const res = pickCover<TFile>({ embeds, pick, property: coverPropertyLink(prop), resolve });
+  const images = collectImages<TFile>({ embeds, resolve, key: (f) => f.path }).map((f) => f.path);
+  return {
+    cover: res.file?.path ?? null,
+    broken: res.broken,
+    pending: false,
+    images,
+    coverSet: res.source === "property",
+  };
+}
+
+/**
+ * Set (`image`) or clear (null) the note's `calendar-cover`. Only on an
+ * explicit button press; Obsidian's processFrontMatter changes that one key,
+ * the rest of the front matter and the body stay as they are.
+ */
+export async function setDayCover(app: App, note: TFile, image: TFile | null): Promise<void> {
+  await app.fileManager.processFrontMatter(note, (fm: Record<string, unknown>) => {
+    applyCover(fm, image ? image.path : null);
   });
-  return { cover: res.file?.path ?? null, broken: res.broken, pending: false };
 }
 
 /**

@@ -1,7 +1,7 @@
 /** Full calendar: month grid, its settings and the "one tab only" opener. Pure logic. */
 import type { Moment } from "moment";
 
-import { COVER_PICKS } from "./photos";
+import { COVER_PICKS, DIM_DEFAULT, clampDim } from "./photos";
 import type { CoverPick } from "./photos";
 import { isOneOf, isRecord } from "./unknown";
 
@@ -15,6 +15,8 @@ export interface IFullCalendarSettings {
   useCoverProperty: boolean;
   /** Small "open full calendar" button in the sidebar calendar (off: sidebar unchanged). */
   showOpenButton: boolean;
+  /** v14: fade of days outside the displayed month, 0..90 %. Text stays readable. */
+  dimOtherMonths: number;
 }
 
 export function defaultFullCalendarSettings(): IFullCalendarSettings {
@@ -24,6 +26,7 @@ export function defaultFullCalendarSettings(): IFullCalendarSettings {
     rememberImages: true,
     useCoverProperty: true,
     showOpenButton: false,
+    dimOtherMonths: DIM_DEFAULT,
   };
 }
 
@@ -37,6 +40,7 @@ export function sanitizeFullCalendar(raw: unknown): IFullCalendarSettings {
     rememberImages: bool(raw.rememberImages, d.rememberImages),
     useCoverProperty: bool(raw.useCoverProperty, d.useCoverProperty),
     showOpenButton: bool(raw.showOpenButton, d.showOpenButton),
+    dimOtherMonths: clampDim(raw.dimOtherMonths),
   };
 }
 

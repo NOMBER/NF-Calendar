@@ -58,7 +58,7 @@ import { getNotePath, resolveTemplateFile } from "src/io/notes";
 import type CalendarPlugin from "src/main";
 import { FileSuggest } from "./fileSuggest";
 import { typeLabel } from "./labels";
-import { COVER_PICKS } from "src/core/photos";
+import { COVER_PICKS, DIM_MAX, clampDim } from "src/core/photos";
 import type { IFullCalendarSettings } from "src/core/fullCalendar";
 import { isOneOf } from "src/core/unknown";
 
@@ -451,6 +451,15 @@ export class CalendarSettingsTab extends PluginSettingTab {
       });
     toggle("settings.fullCoverProperty", "settings.fullCoverPropertyDesc", "useCoverProperty");
     toggle("settings.fullButton", "settings.fullButtonDesc", "showOpenButton");
+    new Setting(this.containerEl)
+      .setName(t("settings.fullDim"))
+      .setDesc(t("settings.fullDimDesc"))
+      .addSlider((sl) => {
+        sl.setLimits(0, DIM_MAX, 5)
+          .setValue(fc().dimOtherMonths)
+          .setDynamicTooltip()
+          .onChange((v) => launch(() => write({ dimOtherMonths: clampDim(v) })));
+      });
   }
 
   private addPreview(): void {

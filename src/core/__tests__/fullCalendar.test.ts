@@ -30,7 +30,7 @@ describe("monthGridDates", () => {
 describe("full calendar settings migration (v13)", () => {
   it("old data gets defaults without losing anything", () => {
     const { settings, migratedFrom } = migrateSettings({ settingsVersion: 12, showUpcoming: false, menuPosition: "toolbar" });
-    expect(SETTINGS_VERSION).toBe(13);
+    expect(SETTINGS_VERSION).toBe(14);
     expect(migratedFrom).toBe(12);
     expect(settings.showUpcoming).toBe(false);
     expect(settings.menuPosition).toBe("toolbar");
@@ -38,8 +38,8 @@ describe("full calendar settings migration (v13)", () => {
   });
   it("stored values kept, bad ones fixed", () => {
     expect(
-      sanitizeFullCalendar({ showImages: false, coverPick: "last", rememberImages: false, useCoverProperty: false, showOpenButton: true }),
-    ).toEqual({ showImages: false, coverPick: "last", rememberImages: false, useCoverProperty: false, showOpenButton: true });
+      sanitizeFullCalendar({ showImages: false, coverPick: "last", rememberImages: false, useCoverProperty: false, showOpenButton: true, dimOtherMonths: 10 }),
+    ).toEqual({ showImages: false, coverPick: "last", rememberImages: false, useCoverProperty: false, showOpenButton: true, dimOtherMonths: 10 });
     expect(sanitizeFullCalendar({ coverPick: "random", showImages: "yes" })).toEqual(defaultFullCalendarSettings());
     expect(sanitizeFullCalendar(null)).toEqual(defaultFullCalendarSettings());
   });

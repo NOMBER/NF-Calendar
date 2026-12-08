@@ -1,5 +1,5 @@
 import type { Moment } from "moment";
-import { ItemView, TFile, setIcon } from "obsidian";
+import { ItemView, Notice, TFile, setIcon } from "obsidian";
 import type { TAbstractFile, WorkspaceLeaf } from "obsidian";
 import { configureGlobalMomentLocale } from "obsidian-calendar-ui";
 import { get } from "svelte/store";
@@ -8,18 +8,19 @@ import { VIEW_TYPE_FULL_CALENDAR } from "src/constants";
 import { monthGridDates, weekdayOrder } from "src/core/fullCalendar";
 import { t } from "src/core/i18n";
 import { dayTitle, getDayMarks } from "src/core/important";
-import { CoverCache, Generation, TaskQueue, extOf, isImageExtension, thumbTarget } from "src/core/photos";
+import { CoverCache, Generation, TaskQueue, autoCover, dimOpacity, extOf, isImageExtension, thumbTarget } from "src/core/photos";
 import type { ICoverEntry } from "src/core/photos";
 import type { ISettings } from "src/core/settings";
 import { holidayStore, holidaysFor } from "src/io/holidays";
 import { getDateFromFile, noteFormat } from "src/io/notes";
-import { ThumbnailStore, findCover } from "src/io/photos";
+import { ThumbnailStore, findCover, setDayCover } from "src/io/photos";
 import type CalendarPlugin from "src/main";
 
 import { applyColorVarsIn } from "./colors";
 import { createDateField } from "./dateField";
 import { isHtmlElement } from "./dom";
 import { showDayMenu, showHolidayMenu, showMainMenu } from "./menus";
+import { GalleryModal } from "./modals/gallery";
 import { ImagePreviewModal } from "./modals/imagePreview";
 import { dailyNotes, settings } from "./stores";
 
@@ -35,6 +36,7 @@ interface IDayDesc {
   prepare: string;
   holidays: string[];
   cover: string;
+  gallery: number;
   sig: string;
 }
 
@@ -42,6 +44,7 @@ interface ICell {
   el: HTMLElement;
   sig: string;
   cover: TFile | null;
+  note: TFile | null;
 }
 
 const KEY_FORMAT = "YYYY-MM-DD";
@@ -275,6 +278,11 @@ export default class FullCalendarView extends ItemView {
       const c = cellOf(e);
       if (!c) return;
       const target = isHtmlElement(e.target) ? e.target : null;
+      if (target?.closest(".cwt-fc-gallery")) {
+        e.stopPropagation();
+        this.openGallery(c.date);
+        return;
+      }
       if (target?.closest(".cwt-fc-zoom")) {
         e.stopPropagation();
         this.zoom(c.date);
@@ -321,11 +329,63 @@ export default class FullCalendarView extends ItemView {
   private zoom(date: Moment): void {
     const cell = this.cells[this.cellKeys.indexOf(date.format(KEY_FORMAT))];
     if (!cell?.cover) return;
+    if (cell.note && this.galleryOf(cell.note).length > 1) {
+      this.openGallery(date);
+      return;
+    }
     new ImagePreviewModal(this.app, {
       file: cell.cover,
       title: date.format("LL"),
       openNote: () => this.openDay(date, false),
     }).open();
+  }
+
+  /** All photos of the day; opened from the badge, never opens the note by itself. */
+  private openGallery(date: Moment): void {
+    const cell = this.cells[this.cellKeys.indexOf(date.format(KEY_FORMAT))];
+    const note = cell?.note;
+    if (!note) return;
+    const files = this.galleryOf(note);
+    if (!files.length) return;
+    const entry = this.covers.get(note.path);
+    const canSet = this.settings.fullCalendar.useCoverProperty;
+    new GalleryModal(this.app, {
+      files,
+      start: Math.max(0, files.findIndex((f) => f.path === cell.cover?.path)),
+      title: date.format("LL"),
+      coverSet: entry?.coverSet ? entry.cover : null,
+      canSetCover: canSet,
+      thumb: (f) => this.thumbs.get(f, 256),
+      setCover: (f) => this.saveCover(note, f),
+      restoreAuto: () => this.saveCover(note, null),
+      openNote: () => this.openDay(date, false),
+    }).open();
+  }
+
+  /** Explicit button press only: writes calendar-cover, then shows the result at once. */
+  private async saveCover(note: TFile, file: TFile | null): Promise<void> {
+    try {
+      await setDayCover(this.app, note, file);
+    } catch (err) {
+      new Notice(t("gallery.saveFailed"));
+      throw err;
+    }
+    // The metadata cache "changed" event recomputes it later; don't wait for it.
+    const entry = this.covers.get(note.path);
+    if (entry) {
+      const auto = autoCover(entry.images ?? [], this.settings.fullCalendar.coverPick);
+      this.covers.set(note.path, { ...entry, cover: file ? file.path : auto, coverSet: !!file });
+    } else {
+      this.covers.invalidateNote(note.path);
+    }
+    this.scheduleRender(0);
+  }
+
+  private galleryOf(note: TFile): TFile[] {
+    const paths = this.covers.get(note.path)?.images ?? [];
+    return paths
+      .map((p) => this.app.vault.getAbstractFileByPath(p))
+      .filter((f): f is TFile => f instanceof TFile);
   }
 
   private toggleImages(): void {
@@ -373,7 +433,10 @@ export default class FullCalendarView extends ItemView {
       this.gridEl.empty();
       this.cells = [];
     }
-    this.gridEl.setCssProps({ "--cwt-fc-rows": String(dates.length / 7) });
+    this.gridEl.setCssProps({
+      "--cwt-fc-rows": String(dates.length / 7),
+      "--cwt-fc-dim": dimOpacity(s.fullCalendar.dimOtherMonths),
+    });
     this.gridEl.toggleClass("is-photos", this.showImages);
     this.visibleNotes.clear();
 
@@ -381,10 +444,12 @@ export default class FullCalendarView extends ItemView {
       const note = this.plugin.findDailyNote(date);
       if (note) this.visibleNotes.add(note.path);
       const cover = this.showImages && note ? this.coverOf(note) : null;
-      const desc = this.describe(date, today, note, cover);
+      const gallery = cover && note ? this.galleryOf(note).length : 0;
+      const desc = this.describe(date, today, note, cover, gallery);
       const old = sameGrid ? this.cells[i] : undefined;
       if (old && old.sig === desc.sig) {
         old.cover = cover;
+        old.note = note;
         return;
       }
       const el = this.buildCell(date, desc, note, cover);
@@ -393,7 +458,7 @@ export default class FullCalendarView extends ItemView {
       } else {
         this.gridEl.append(el);
       }
-      this.cells[i] = { el, sig: desc.sig, cover };
+      this.cells[i] = { el, sig: desc.sig, cover, note };
     });
     this.cellKeys = keys;
     this.covers.retain(this.visibleNotes);
@@ -445,7 +510,7 @@ export default class FullCalendarView extends ItemView {
     return file instanceof TFile ? file : null;
   }
 
-  private describe(date: Moment, today: Moment, note: TFile | null, cover: TFile | null): IDayDesc {
+  private describe(date: Moment, today: Moment, note: TFile | null, cover: TFile | null, gallery: number): IDayDesc {
     const s = this.settings;
     const marks = s.showImportantMarks === false ? null : getDayMarks(window.moment, date, s.importantDays);
     const important = marks?.important ?? null;
@@ -461,6 +526,7 @@ export default class FullCalendarView extends ItemView {
       prepare,
       holidays,
       cover: cover ? `${cover.path}|${cover.stat.mtime}` : "",
+      gallery,
     };
     return { ...d, sig: JSON.stringify(d) };
   }
@@ -501,6 +567,14 @@ export default class FullCalendarView extends ItemView {
         attr: { type: "button", "aria-label": t("full.zoom") },
       });
       setIcon(zoom, "maximize-2");
+      if (d.gallery > 1) {
+        const badge = el.createEl("button", {
+          cls: "cwt-fc-gallery",
+          attr: { type: "button", "aria-label": t("gallery.badge", { count: d.gallery }) },
+        });
+        setIcon(badge.createSpan("cwt-fc-gallery-icon"), "images");
+        badge.createSpan({ text: String(d.gallery) });
+      }
     }
     const head = el.createDiv("cwt-fc-head");
     head.createSpan({ cls: "cwt-fc-num", text: date.format("D") });
