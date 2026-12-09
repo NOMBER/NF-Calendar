@@ -31,6 +31,10 @@ Click a day to open or create its daily note (Ctrl/Cmd+click opens it in a new p
 
 ## Full calendar & Photo Memories
 
+<p align="center">
+  <img src="images/nf-calendar-1.2.0-promo.webp" width="800" alt="Promotional artwork for NF-Calendar 1.2.0: the full calendar with photo backgrounds, the day gallery and day cover choice, and adjustable dimming">
+</p>
+
 Added in [1.2.0](https://github.com/NOMBER/NF-Calendar/releases/tag/1.2.0).
 
 **Open full calendar** opens a big month view in its own Obsidian tab. There are three ways to open it:
@@ -47,6 +51,10 @@ Maximize the full calendar or move it to a new window with Obsidian's usual tab 
 - Click a day to open or create its note (Ctrl/Cmd+click: new pane), right-click for the day menu
 - Follows the week start and language settings; today, the selected day and important days / holidays are marked
 - Days of adjacent months are faded. **Dim days of adjacent months** in the settings sets how much, 0–90 % (default 65 %); the current month is never dimmed, and numbers and buttons stay readable
+
+<p align="center">
+  <img src="images/nf-calendar-1.2.0-full-calendar.webp" width="800" alt="Actual NF-Calendar month view with photo backgrounds and multiple-photo badges">
+</p>
 
 **Photo Memories**
 
