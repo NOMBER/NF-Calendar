@@ -37,7 +37,9 @@ Added in [1.2.0](https://github.com/NOMBER/NF-Calendar/releases/tag/1.2.0).
 
 - the **Open full calendar** command in the command palette
 - the **Open full calendar** item in the ⋯ menu
-- an optional button next to the small sidebar calendar. Turn it on in **Settings → NF-Calendar → Full calendar → Button in the sidebar calendar**; it is off by default Maximize it or move it to a new window with Obsidian's usual tab controls.
+- an optional button next to the small sidebar calendar. Turn it on in **Settings → NF-Calendar → Full calendar → Button in the sidebar calendar**; it is off by default.
+
+Maximize the full calendar or move it to a new window with Obsidian's usual tab controls.
 
 **Full calendar**
 
