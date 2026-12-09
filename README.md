@@ -33,7 +33,11 @@ Click a day to open or create its daily note (Ctrl/Cmd+click opens it in a new p
 
 Added in [1.2.0](https://github.com/NOMBER/NF-Calendar/releases/tag/1.2.0).
 
-**Open full calendar** (command palette or the ⋯ menu) opens a big month view in its own Obsidian tab. Maximize it or move it to a new window with Obsidian's usual tab controls.
+**Open full calendar** opens a big month view in its own Obsidian tab. There are three ways to open it:
+
+- the **Open full calendar** command in the command palette
+- the **Open full calendar** item in the ⋯ menu
+- an optional button next to the small sidebar calendar. Turn it on in **Settings → NF-Calendar → Full calendar → Button in the sidebar calendar**; it is off by default Maximize it or move it to a new window with Obsidian's usual tab controls.
 
 **Full calendar**
 
@@ -246,8 +250,8 @@ NF-Calendar is available in the **Obsidian community plugins**.
 
 **Manually from GitHub**
 
-1. Download `main.js`, `manifest.json` and `styles.css` (or the zip) from [GitHub Releases](https://github.com/NOMBER/NF-Calendar/releases).
-2. Put them into `<your vault>/.obsidian/plugins/nf-calendar/`.
+1. From [GitHub Releases](https://github.com/NOMBER/NF-Calendar/releases), download the ZIP archive, or the separate files `main.js`, `manifest.json` and `styles.css`.
+2. Unpack the ZIP into `<your vault>/.obsidian/plugins/`, so that a `nf-calendar` folder with the three files appears inside. If you downloaded the separate files instead, put them directly into `<your vault>/.obsidian/plugins/nf-calendar/`.
 3. Restart Obsidian, or click "Reload plugins" under Community plugins, then enable **NF-Calendar**.
 
 Requires Obsidian **1.8.7** or newer.
