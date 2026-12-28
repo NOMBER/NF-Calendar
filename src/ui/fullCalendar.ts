@@ -23,6 +23,8 @@ import { showDayMenu, showHolidayMenu, showMainMenu } from "./menus";
 import { GalleryModal } from "./modals/gallery";
 import { ImagePreviewModal } from "./modals/imagePreview";
 import { dailyNotes, settings } from "./stores";
+import { counterRevision, counterToday } from "./counterState";
+import { DayCountersWidget, hasVisibleCounterSlots } from "./dayCounters";
 
 type CoverState = ICoverEntry & { pending: boolean };
 
@@ -78,6 +80,8 @@ export default class FullCalendarView extends ItemView {
   private imagesBtn: HTMLElement;
   private weekdaysEl: HTMLElement;
   private gridEl: HTMLElement;
+  private countersHostEl: HTMLElement;
+  private countersWidget: DayCountersWidget | null = null;
 
   constructor(
     leaf: WorkspaceLeaf,
@@ -121,6 +125,8 @@ export default class FullCalendarView extends ItemView {
     root.empty();
     root.addClass("cwt-full");
     this.headerEl = root.createDiv("cwt-fc-header");
+    this.countersHostEl = root.createDiv("cwt-dc-fc-host");
+    this.countersWidget = new DayCountersWidget(this.plugin, "full");
     this.weekdaysEl = root.createDiv({ cls: "cwt-fc-weekdays", attr: { "aria-hidden": "true" } });
     this.gridEl = root.createDiv({ cls: "cwt-fc-grid", attr: { role: "grid" } });
 
@@ -143,17 +149,25 @@ export default class FullCalendarView extends ItemView {
         const before = prev;
         prev = s;
         this.settings = s;
+        const countersOnly = settingsWithoutCounters(before) === settingsWithoutCounters(s);
+        if (countersOnly) {
+          this.updateCountersWidget();
+          return;
+        }
         if (s.fullCalendar.showImages !== before.fullCalendar.showImages) {
           this.showImages = s.fullCalendar.showImages;
         }
         if (coverKey(s) !== coverKey(before)) {
           this.covers.clear();
         }
+        this.updateCountersWidget();
         this.scheduleRender();
       }),
     );
     this.register(dailyNotes.subscribe(() => this.scheduleRender()));
     this.register(holidayStore.subscribe(() => this.scheduleRender()));
+    this.register(counterToday.subscribe(() => this.updateCountersWidget()));
+    this.register(counterRevision.subscribe(() => this.updateCountersWidget()));
     // Keep "today" right across midnight.
     this.registerInterval(
       window.setInterval(() => {
@@ -165,7 +179,29 @@ export default class FullCalendarView extends ItemView {
     });
     dailyNotes.reindex();
     this.render();
+    this.updateCountersWidget();
     return Promise.resolve();
+  }
+
+  private updateCountersWidget(): void {
+    const widget = this.countersWidget;
+    const host = this.countersHostEl;
+    if (!widget || !host) return;
+    const active = hasVisibleCounterSlots(
+      this.settings.dayCounters,
+      get(counterToday),
+      "full",
+    );
+    if (!active) {
+      widget.el.detach();
+      host.removeClass("has-widget");
+      return;
+    }
+    host.addClass("has-widget");
+    if (widget.el.parentElement !== host) {
+      host.append(widget.el);
+    }
+    widget.update();
   }
 
   onClose(): Promise<void> {
@@ -177,6 +213,8 @@ export default class FullCalendarView extends ItemView {
     this.covers.clear();
     this.cells = [];
     this.cellKeys = [];
+    this.countersWidget?.destroy();
+    this.countersWidget = null;
     this.contentEl.empty();
     return Promise.resolve();
   }
@@ -672,4 +710,11 @@ export default class FullCalendarView extends ItemView {
 /** Settings that change which image a note gets. */
 function coverKey(s: ISettings): string {
   return JSON.stringify([s.fullCalendar.coverPick, s.fullCalendar.useCoverProperty, s.daily]);
+}
+
+/** Everything except Day Counters (a counter change must not re-render day cells). */
+function settingsWithoutCounters(s: ISettings): string {
+  const { dayCounters: _dayCounters, ...rest } = s;
+  void _dayCounters;
+  return JSON.stringify(rest);
 }

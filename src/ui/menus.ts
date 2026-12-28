@@ -121,6 +121,11 @@ export function buildMainMenu(
       icon: "calendar-days",
       fn: () => plugin.openFullCalendar(month),
     },
+    dayCounters: {
+      title: t("cmd.openDayCounters"),
+      icon: "hourglass",
+      fn: () => plugin.openDayCounters(),
+    },
     importantList: {
       title: t("cmd.importantList"),
       icon: "star",

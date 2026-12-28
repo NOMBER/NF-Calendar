@@ -34,8 +34,11 @@ import type { ITemplateRule, IWeekdayTemplates } from "./rules";
 import { isOneOf, isRecord } from "./unknown";
 import { defaultFullCalendarSettings, sanitizeFullCalendar } from "./fullCalendar";
 import type { IFullCalendarSettings } from "./fullCalendar";
+import { defaultDayCountersSettings, sanitizeDayCounters } from "./dayCounters";
+import type { IDayCountersSettings } from "./dayCounters";
+import { sanitizeCounterSnapshot } from "./counterBackup";
 
-export const SETTINGS_VERSION = 14;
+export const SETTINGS_VERSION = 15;
 
 /**
  * Open today's note on startup only when the plugin was loaded as part of
@@ -149,6 +152,8 @@ export interface ISettings {
   statsView: IStatsView;
   /** v13 (1.2.0): full calendar tab and Photo Memories. */
   fullCalendar: IFullCalendarSettings;
+  /** v15 (1.3.0): day counters catalog, slots and meta-note mirror. */
+  dayCounters: IDayCountersSettings;
 }
 
 export function defaultPeriodic(g: Granularity, enabled: boolean): IPeriodicConfig {
@@ -192,6 +197,7 @@ export function makeDefaultSettings(): ISettings {
     random: defaultRandomPrefs(),
     statsView: { mode: "table", metric: "words", kind: "bar" },
     fullCalendar: defaultFullCalendarSettings(),
+    dayCounters: defaultDayCountersSettings(),
   };
 }
 
@@ -503,8 +509,17 @@ export function migrateSettings(
     // v13 (1.2.0): new field; older data gets the defaults.
     // v14 (1.2.0): fullCalendar.dimOtherMonths (missing = 65).
     fullCalendar: sanitizeFullCalendar(r.fullCalendar),
+    // v15 (1.3.0): new field; older data gets an empty catalog and both
+    // widget toggles off.
+    dayCounters: sanitizeDayCountersSetting(r.dayCounters, configDir),
   };
   return { settings, migratedFrom: version < SETTINGS_VERSION ? version : null };
+}
+
+function sanitizeDayCountersSetting(raw: unknown, configDir: string): IDayCountersSettings {
+  const base = sanitizeDayCounters(raw, configDir);
+  const pre = isRecord(raw) ? sanitizeCounterSnapshot(raw.preRestore, configDir) : null;
+  return { ...base, preRestore: pre };
 }
 
 export const HORIZON_MIN = 2;

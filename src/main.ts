@@ -4,8 +4,35 @@ import { FileView, Notice, Platform, Plugin, TFile, getLanguage as getObsidianLa
 import type { App, Modal, TAbstractFile, WorkspaceLeaf } from "obsidian";
 import { get } from "svelte/store";
 
-import { VIEW_TYPE_CALENDAR, VIEW_TYPE_FULL_CALENDAR } from "./constants";
+import { VIEW_TYPE_CALENDAR, VIEW_TYPE_DAY_COUNTERS, VIEW_TYPE_FULL_CALENDAR } from "./constants";
 import { SingletonOpener } from "src/core/fullCalendar";
+import {
+  addCounterEvent,
+  applyCounterPathRename,
+  clearEventFromSlots,
+  deleteCounterEvent,
+  pathTouchesMirror,
+  reconcileCounters,
+  resolveCounter,
+  updateCounterEvent,
+  todayIso,
+} from "src/core/dayCounters";
+import type { CounterEvent, CounterKind } from "src/core/dayCounters";
+import {
+  applyCounterRestore,
+  buildCounterSnapshot,
+  previewCounterRestore,
+} from "src/core/counterBackup";
+import type { ICounterBackupSnapshot, RestoreStrategy } from "src/core/counterBackup";
+import {
+  checkCounterMirrorStatus,
+  readCounterBackupFile,
+  resolveLinkedCounterNote,
+  syncCounterMirror,
+} from "src/io/counterBackup";
+import type { IMirrorSyncResult } from "src/io/counterBackup";
+import { sanitizeVaultPath } from "src/core/paths";
+import { getLanguage, setLanguage, t } from "src/core/i18n";
 import {
   adjacentDate,
   contextDate,
@@ -16,8 +43,7 @@ import {
   missingDates,
 } from "src/core/dates";
 import type { Granularity } from "src/core/dates";
-import { setLanguage, t } from "src/core/i18n";
-import { isRecord } from "src/core/unknown";
+import { errorMessage, isRecord } from "src/core/unknown";
 import { applyColorVarsIn } from "src/ui/colors";
 import {
   dayKey,
@@ -69,9 +95,20 @@ import { ImportantDayModal } from "src/ui/modals/importantDay";
 import { ImportantListModal } from "src/ui/modals/importantList";
 import { StatsModal } from "src/ui/modals/stats";
 import { CalendarSettingsTab } from "src/ui/settingsTab";
-import { activeFile, dailyNotes, monthlyNotes, settings, weeklyNotes, bindApp } from "src/ui/stores";
+import {
+  activeFile,
+  bindApp,
+  dailyNotes,
+  monthlyNotes,
+  settings,
+  weeklyNotes,
+} from "src/ui/stores";
+import { counterBackupStatus, counterRevision, counterToday } from "src/ui/counterState";
 import CalendarView from "src/ui/view";
 import FullCalendarView from "src/ui/fullCalendar";
+import DayCountersView from "src/ui/dayCountersView";
+import { DayCounterModal } from "src/ui/modals/dayCounter";
+import { CounterBackupPathModal, RestoreCountersModal } from "src/ui/modals/counterBackup";
 
 declare global {
   interface Window {
@@ -107,7 +144,7 @@ export default class CalendarPlugin extends Plugin {
    * another Modal (pass MODAL_HANDOFF_MS) first — opening synchronously from
    * Menu.onClick / Modal button handlers often fails or is dismissed silently.
    */
-  private show(modal: Modal, delayMs = 0): void {
+  public show(modal: Modal, delayMs = 0): void {
     // Stash the previous closer so we can invoke it with the modal as `this`.
     // eslint-disable-next-line @typescript-eslint/unbound-method -- previous closer is called with .call(modal)
     const previousClose = modal.onClose;
@@ -146,8 +183,25 @@ export default class CalendarPlugin extends Plugin {
 
     this.registerView(VIEW_TYPE_CALENDAR, (leaf: WorkspaceLeaf) => new CalendarView(leaf, this));
     this.registerView(VIEW_TYPE_FULL_CALENDAR, (leaf: WorkspaceLeaf) => new FullCalendarView(leaf, this));
+    this.registerView(VIEW_TYPE_DAY_COUNTERS, (leaf: WorkspaceLeaf) => new DayCountersView(leaf, this));
     this.registerCommands();
     this.addSettingTab(new CalendarSettingsTab(this.app, this));
+    counterToday.set(todayIso());
+    this.register(() => {
+      if (this.mirrorTimer !== null) window.clearTimeout(this.mirrorTimer);
+      if (this.mirrorStatusTimer !== null) window.clearTimeout(this.mirrorStatusTimer);
+    });
+    // One shared lifecycle for counter date changes (no per-view timers).
+    this.registerInterval(window.setInterval(() => this.onCounterDayCheck(), 60 * 1000));
+    this.registerDomEvent(activeDocument, "visibilitychange", () => {
+      if (!activeDocument.hidden) this.onCounterDayCheck();
+    });
+    this.registerDomEvent(window, "focus", () => this.onCounterDayCheck());
+    this.registerEvent(
+      this.app.vault.on("rename", (file, oldPath) => this.onCounterFileRenamed(file, oldPath)),
+    );
+    this.registerEvent(this.app.vault.on("delete", (file) => this.onCounterFileDeleted(file)));
+    this.registerEvent(this.app.vault.on("modify", (file) => this.onCounterFileModified(file)));
 
     // Captured before onLayoutReady: false only during the app start.
     const layoutReadyAtLoad = this.app.workspace.layoutReady;
@@ -175,6 +229,8 @@ export default class CalendarPlugin extends Plugin {
       }
       this.reindexAll();
       this.initLeaf();
+      this.onCounterDayCheck();
+      void this.refreshCounterMirrorStatus();
       if (
         shouldOpenOnStartup(
           this.options.openDailyOnStartup,
@@ -315,6 +371,7 @@ export default class CalendarPlugin extends Plugin {
       () => this.app.workspace.getLeavesOfType(VIEW_TYPE_CALENDAR).length === 0,
     );
     cmd("open-full-calendar", t("cmd.openFull"), () => this.openFullCalendar());
+    cmd("open-day-counters", t("cmd.openDayCounters"), () => this.openDayCounters());
     cmd("open-yesterday-daily-note", t("cmd.openYesterday"), () => this.openDailyNoteForOffset(-1));
     cmd("open-today-daily-note", t("cmd.openToday"), () => this.openDailyNoteForOffset(0));
     cmd("open-tomorrow-daily-note", t("cmd.openTomorrow"), () => this.openDailyNoteForOffset(1));
@@ -404,6 +461,29 @@ export default class CalendarPlugin extends Plugin {
     },
   );
 
+  private dayCountersOpener = new SingletonOpener<WorkspaceLeaf>(
+    () => this.app.workspace.getLeavesOfType(VIEW_TYPE_DAY_COUNTERS)[0],
+    async () => {
+      const leaf = this.app.workspace.getLeaf("tab");
+      await leaf.setViewState({ type: VIEW_TYPE_DAY_COUNTERS, active: true });
+      return leaf;
+    },
+  );
+
+  /** Day counters manager tab: focus an existing one, never duplicate. */
+  async openDayCounters(): Promise<void> {
+    try {
+      const { leaf } = await this.dayCountersOpener.open();
+      await this.app.workspace.revealLeaf(leaf);
+      this.app.workspace.setActiveLeaf(leaf, { focus: true });
+      if (leaf.view instanceof DayCountersView) {
+        leaf.view.focus();
+      }
+    } catch (err) {
+      console.error("[NF-Calendar] failed to open day counters", err);
+    }
+  }
+
   /**
    * Full calendar tab: an open one is focused (never a duplicate), else a
    * new tab in the main area. Starts at `month` (default: the sidebar
@@ -437,6 +517,8 @@ export default class CalendarPlugin extends Plugin {
 
   async writeOptions(changeOpts: (settings: ISettings) => Partial<ISettings>): Promise<void> {
     const before = this.options;
+    const beforeCounterShot = JSON.stringify(buildCounterSnapshot(before.dayCounters));
+    const beforeMirrorKey = this.counterMirrorKey(before);
     settings.update((old) => ({ ...old, ...changeOpts(old) }));
     const after = this.options;
     if (
@@ -453,6 +535,22 @@ export default class CalendarPlugin extends Plugin {
       this.getView()?.refresh();
     }
     await this.saveData(this.options);
+    if (
+      beforeCounterShot !== JSON.stringify(buildCounterSnapshot(after.dayCounters)) ||
+      beforeMirrorKey !== this.counterMirrorKey(after)
+    ) {
+      this.scheduleCounterMirrorSync();
+    }
+  }
+
+  /** Snapshot-relevant mirror key (mirror path/enabled, language and daily path settings). */
+  private counterMirrorKey(options: ISettings): string {
+    return JSON.stringify([
+      options.dayCounters.mirrorEnabled,
+      options.dayCounters.mirrorPath,
+      options.language,
+      options.daily,
+    ]);
   }
 
   /** Re-read the holidays folder (only on settings change or folder events). */
@@ -996,5 +1094,391 @@ export default class CalendarPlugin extends Plugin {
     if (file instanceof TFile) {
       await this.app.workspace.getLeaf(false).openFile(file);
     }
+  }
+
+  // ---------- day counters ----------
+
+  private mirrorTimer: number | null = null;
+  private mirrorStatusTimer: number | null = null;
+  private mirrorQueue: Promise<void> = Promise.resolve();
+  private mirrorBusy = false;
+
+  /** Shared date check: updates local "today" and applies idempotent auto archive. */
+  private onCounterDayCheck(): void {
+    const today = todayIso();
+    if (get(counterToday) !== today) {
+      counterToday.set(today);
+    }
+    const rec = reconcileCounters(this.options.dayCounters, today);
+    if (rec.changed) {
+      void this.writeOptions((old) => ({
+        dayCounters: reconcileCounters(old.dayCounters, today).settings,
+      })).catch((err: unknown) => console.warn("[NF-Calendar] counter transition failed", err));
+    }
+  }
+
+  openCounterEditor(existing: CounterEvent | null, kind: CounterKind = "countdown"): void {
+    this.show(
+      new DayCounterModal(
+        this.app,
+        {
+          dateFormat: this.options.dateFieldFormat,
+          configDir: this.app.vault.configDir,
+          today: get(counterToday),
+          onSave: (event) => this.saveCounterEvent(event),
+        },
+        existing,
+        kind,
+      ),
+    );
+  }
+
+  private async saveCounterEvent(event: CounterEvent): Promise<void> {
+    await this.writeOptions((old) => {
+      const dc = old.dayCounters;
+      const exists = dc.events.some((e) => e.id === event.id);
+      let events = exists
+        ? updateCounterEvent(dc.events, event)
+        : addCounterEvent(dc.events, event);
+      let next = { ...dc, events };
+      if (event.archived) {
+        next = clearEventFromSlots(next, event.id);
+      }
+      return { dayCounters: next };
+    });
+    void this.refreshCounterMirrorStatus();
+  }
+
+  async deleteCounter(id: string): Promise<void> {
+    await this.writeOptions((old) => {
+      const dc = old.dayCounters;
+      const events = deleteCounterEvent(dc.events, id);
+      return { dayCounters: clearEventFromSlots({ ...dc, events }, id) };
+    });
+    new Notice(t("notice.dc.deleted"));
+  }
+
+  async setCounterArchived(id: string, archived: boolean): Promise<void> {
+    const today = get(counterToday);
+    await this.writeOptions((old) => {
+      const dc = old.dayCounters;
+      const events = dc.events.map((e) => {
+        if (e.id !== id) return e;
+        if (archived) return { ...e, archived: true };
+        const restored = { ...e, archived: false };
+        // An expired one-time countdown restored from the archive becomes a
+        // count up from its original date instead of re-archiving itself.
+        if (
+          restored.kind === "countdown" &&
+          restored.repeat === "none" &&
+          restored.afterReach === "archive" &&
+          restored.date < today
+        ) {
+          return { ...restored, afterReach: "countup" as const };
+        }
+        return restored;
+      });
+      let next = { ...dc, events };
+      if (archived) {
+        next = clearEventFromSlots(next, id);
+      }
+      return { dayCounters: next };
+    });
+  }
+
+  /** Open the linked note (if it exists) or the corresponding daily note. */
+  async openCounterNote(event: CounterEvent): Promise<void> {
+    const resolved = resolveCounter(event, get(counterToday));
+    const m = window.moment(resolved.targetDate, "YYYY-MM-DD", true);
+    if (event.notePath) {
+      const file = resolveLinkedCounterNote(this.app, event.notePath);
+      if (file) {
+        await openFile(this.app, file, false);
+        activeFile.setFile(file);
+        return;
+      }
+      new Notice(t("notice.dc.linkedMissing", { path: event.notePath }));
+    }
+    if (m.isValid()) {
+      await this.openPeriodic(m, "day", false);
+    }
+  }
+
+  /** Show a date in the sidebar calendar without creating any note. */
+  async revealDateInCalendar(dateIso: string): Promise<void> {
+    const m = window.moment(dateIso, "YYYY-MM-DD", true);
+    if (!m.isValid()) return;
+    const existing = this.getView();
+    if (existing) {
+      existing.goToMonth(m);
+      await this.app.workspace.revealLeaf(existing.leaf);
+      return;
+    }
+    try {
+      const leaf = this.app.workspace.getRightLeaf(false);
+      if (!leaf) return;
+      await leaf.setViewState({ type: VIEW_TYPE_CALENDAR });
+      if (leaf.view instanceof CalendarView) {
+        leaf.view.goToMonth(m);
+        await this.app.workspace.revealLeaf(leaf);
+      }
+    } catch (err) {
+      console.error("[NF-Calendar] failed to reveal date in calendar", err);
+    }
+  }
+
+  // ---------- meta note mirror / restore ----------
+
+  private scheduleCounterMirrorSync(): void {
+    if (this.mirrorTimer !== null) window.clearTimeout(this.mirrorTimer);
+    this.mirrorTimer = window.setTimeout(() => {
+      this.mirrorTimer = null;
+      this.mirrorQueue = this.mirrorQueue
+        .then(() => this.runCounterMirrorAuto())
+        .catch((err: unknown) => console.error("[NF-Calendar] counter mirror failed", err));
+    }, 350);
+  }
+
+  private async runCounterMirrorAuto(): Promise<void> {
+    const dc = this.options.dayCounters;
+    if (!dc.mirrorEnabled || !dc.mirrorPath) {
+      counterBackupStatus.set({ state: "disabled", path: dc.mirrorPath, wrote: false });
+      return;
+    }
+    this.mirrorBusy = true;
+    try {
+      const res = await syncCounterMirror(this.app, this.options, this.options.dayCounters, {
+        mode: "auto",
+        lang: getLanguage(),
+      });
+      counterBackupStatus.set(res);
+      if (res.state === "saved" && res.wrote && res.hash && res.at) {
+        await this.persistCounterMirrorMeta(res.hash, res.at);
+      }
+    } finally {
+      this.mirrorBusy = false;
+    }
+  }
+
+  private async persistCounterMirrorMeta(hash: string, at: string): Promise<void> {
+    await this.writeOptions((old) => ({
+      dayCounters: { ...old.dayCounters, mirrorHash: hash, mirrorSavedAt: at },
+    }));
+  }
+
+  async refreshCounterMirrorStatus(): Promise<void> {
+    const dc = this.options.dayCounters;
+    if (!dc.mirrorEnabled || !dc.mirrorPath) {
+      counterBackupStatus.set({ state: "disabled", path: dc.mirrorPath, wrote: false });
+      return;
+    }
+    if (this.mirrorBusy) return;
+    try {
+      const res = await checkCounterMirrorStatus(this.app, this.options, dc);
+      counterBackupStatus.set(res);
+    } catch (err) {
+      counterBackupStatus.set({
+        state: "error",
+        path: dc.mirrorPath,
+        wrote: false,
+        error: errorMessage(err),
+      });
+    }
+  }
+
+  /** Explicit "Update now" / confirmed write from settings. */
+  syncCounterMirrorExplicit(
+    flags: { confirmAppend?: boolean; confirmOverwrite?: boolean; confirmCreateMissing?: boolean } = {},
+  ): Promise<IMirrorSyncResult> {
+    return new Promise((resolve) => {
+      this.mirrorQueue = this.mirrorQueue
+        .then(async () => {
+          this.mirrorBusy = true;
+          let res: IMirrorSyncResult;
+          try {
+            res = await syncCounterMirror(this.app, this.options, this.options.dayCounters, {
+              mode: "explicit",
+              lang: getLanguage(),
+              ...flags,
+            });
+            counterBackupStatus.set(res);
+            if (res.state === "saved" && res.wrote && res.hash && res.at) {
+              await this.persistCounterMirrorMeta(res.hash, res.at);
+            }
+          } catch (err) {
+            res = {
+              state: "error",
+              path: this.options.dayCounters.mirrorPath,
+              wrote: false,
+              error: errorMessage(err),
+            };
+            counterBackupStatus.set(res);
+          } finally {
+            this.mirrorBusy = false;
+          }
+          resolve(res);
+        })
+        .catch((err: unknown) => {
+          resolve({
+            state: "error",
+            path: this.options.dayCounters.mirrorPath,
+            wrote: false,
+            error: errorMessage(err),
+          });
+        });
+    });
+  }
+
+  chooseCounterBackupPath(onApplied?: () => void): void {
+    this.show(
+      new CounterBackupPathModal(this.app, this, async (path) => {
+        await this.setCounterMirrorConfig({ path });
+        onApplied?.();
+      }),
+    );
+  }
+
+  async setCounterMirrorConfig(patch: { path?: string; enabled?: boolean }): Promise<void> {
+    await this.writeOptions((old) => {
+      const cur = old.dayCounters;
+      const next = { ...cur };
+      if (patch.path !== undefined) {
+        const safe = patch.path
+          ? sanitizeVaultPath(patch.path, this.app.vault.configDir) ?? ""
+          : "";
+        if (safe !== cur.mirrorPath) {
+          next.mirrorPath = safe;
+          next.mirrorHash = "";
+          next.mirrorSavedAt = "";
+        }
+      }
+      if (patch.enabled !== undefined) {
+        next.mirrorEnabled = patch.enabled && !!next.mirrorPath;
+      }
+      return { dayCounters: next };
+    });
+    await this.refreshCounterMirrorStatus();
+  }
+
+  showRestoreCountersFromBackup(): void {
+    const dc = this.options.dayCounters;
+    if (!dc.mirrorPath) {
+      new Notice(t("dc.restore.noFile"));
+      return;
+    }
+    void (async () => {
+      const read = await readCounterBackupFile(this.app, this.options, dc);
+      if (!read.ok || !read.snapshot) {
+        const err = read.error || "noFile";
+        const key = `dc.mirror.err.${err}` as Parameters<typeof t>[0];
+        const known = ["unsafe", "periodic", "holiday", "template", "ext"];
+        const reason =
+          err === "noFile"
+            ? t("dc.restore.noFile")
+            : known.includes(err)
+              ? t(key)
+              : t("dc.restore.noBlock", { error: err });
+        new Notice(t("dc.restore.failed", { error: reason }));
+        return;
+      }
+      const preview = previewCounterRestore(dc.events, read.snapshot.events);
+      this.show(new RestoreCountersModal(this.app, this, read.snapshot, preview));
+    })();
+  }
+
+  async restoreCounters(
+    snapshot: ICounterBackupSnapshot,
+    strategy: RestoreStrategy,
+    saveCurrent = true,
+  ): Promise<void> {
+    await this.writeOptions((old) => {
+      const res = applyCounterRestore(
+        old.dayCounters,
+        snapshot,
+        strategy,
+        todayIso(),
+        this.app.vault.configDir,
+      );
+      const next = { ...res.settings };
+      if (strategy === "replace" && !saveCurrent) {
+        next.preRestore = null;
+      }
+      return { dayCounters: next };
+    });
+    counterRevision.update((n) => n + 1);
+  }
+
+  async undoLastCounterRestore(): Promise<void> {
+    const dc = this.options.dayCounters;
+    const prev = dc.preRestore;
+    if (!prev) {
+      new Notice(t("dc.restore.nothing"));
+      return;
+    }
+    await this.writeOptions((old) => {
+      const res = applyCounterRestore(
+        old.dayCounters,
+        prev,
+        "replace",
+        todayIso(),
+        this.app.vault.configDir,
+      );
+      return {
+        dayCounters: {
+          ...res.settings,
+          mirrorEnabled: old.dayCounters.mirrorEnabled,
+          mirrorPath: old.dayCounters.mirrorPath,
+          mirrorHash: old.dayCounters.mirrorHash,
+          mirrorSavedAt: old.dayCounters.mirrorSavedAt,
+          preRestore: null,
+        },
+      };
+    });
+    counterRevision.update((n) => n + 1);
+    new Notice(t("dc.restore.undoDone"));
+  }
+
+  private onCounterFileRenamed(file: TAbstractFile, oldPath: string): void {
+    const newPath = file.path;
+    const dc = this.options.dayCounters;
+    const mirrorTouched = pathTouchesMirror(dc.mirrorPath, oldPath);
+    const moved = applyCounterPathRename(dc, oldPath, newPath);
+    if (moved.changed) {
+      void this.writeOptions((old) => ({
+        dayCounters: applyCounterPathRename(old.dayCounters, oldPath, newPath).settings,
+      }))
+        .then(() => {
+          counterRevision.update((n) => n + 1);
+          if (mirrorTouched) void this.refreshCounterMirrorStatus();
+        })
+        .catch((err: unknown) => console.warn("[NF-Calendar] counter rename update failed", err));
+    } else if (mirrorTouched) {
+      counterRevision.update((n) => n + 1);
+    }
+  }
+
+  private onCounterFileDeleted(file: TAbstractFile): void {
+    const dc = this.options.dayCounters;
+    const touchesMirror = !!dc.mirrorPath && pathTouchesMirror(dc.mirrorPath, file.path);
+    const touchesNote = dc.events.some(
+      (e) =>
+        !!e.notePath &&
+        (e.notePath === file.path || e.notePath.startsWith(`${file.path}/`)),
+    );
+    if (!touchesMirror && !touchesNote) return;
+    if (touchesMirror) void this.refreshCounterMirrorStatus();
+    counterRevision.update((n) => n + 1);
+  }
+
+  private onCounterFileModified(file: TAbstractFile): void {
+    if (this.mirrorBusy) return;
+    const dc = this.options.dayCounters;
+    if (!dc.mirrorEnabled || !dc.mirrorPath) return;
+    if (file.path.toLowerCase() !== dc.mirrorPath.toLowerCase()) return;
+    if (this.mirrorStatusTimer !== null) window.clearTimeout(this.mirrorStatusTimer);
+    this.mirrorStatusTimer = window.setTimeout(() => {
+      this.mirrorStatusTimer = null;
+      void this.refreshCounterMirrorStatus();
+    }, 400);
   }
 }

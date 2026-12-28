@@ -22,9 +22,13 @@ import {
   dotsSource,
 } from "./sources";
 import { activeFile, dailyNotes, monthlyNotes, settings, weeklyNotes } from "./stores";
+import { counterRevision, counterToday } from "./counterState";
 import { applyColorVarsIn } from "./colors";
 import { TemplatePreview } from "./templatePreview";
 import { renderUpcoming } from "./upcoming";
+import { DayCountersWidget, hasVisibleCounterSlots } from "./dayCounters";
+import { chooseCounterPlacement, placeCounterWidget } from "./dayCountersLayout";
+import { slotEvents } from "src/core/dayCounters";
 
 interface CalendarHandle {
   tick: () => void;
@@ -42,6 +46,8 @@ export default class CalendarView extends ItemView {
   private fullButton: HTMLElement | null = null;
   private upcomingEl: HTMLElement;
   private preview: TemplatePreview;
+  private dayCountersWidget: DayCountersWidget | null = null;
+  private dayCountersRow: HTMLElement | null = null;
 
   constructor(
     leaf: WorkspaceLeaf,
@@ -64,8 +70,11 @@ export default class CalendarView extends ItemView {
         this.calendar?.tick();
         this.placeMenuButton();
         this.renderUpcoming();
+        this.layoutDayCounters();
       }),
     );
+    this.register(counterToday.subscribe(() => this.layoutDayCounters()));
+    this.register(counterRevision.subscribe(() => this.layoutDayCounters()));
     this.register(
       holidayStore.subscribe(() => {
         this.calendar?.tick();
@@ -91,6 +100,10 @@ export default class CalendarView extends ItemView {
   onClose(): Promise<void> {
     this.preview.hide();
     this.calendar?.$destroy();
+    this.dayCountersWidget?.destroy();
+    this.dayCountersWidget = null;
+    this.dayCountersRow?.detach();
+    this.dayCountersRow = null;
     return Promise.resolve();
   }
 
@@ -147,11 +160,26 @@ export default class CalendarView extends ItemView {
     }) as unknown as CalendarHandle;
     this.placeMenuButton();
     applyColorVarsIn(this.containerEl);
+    this.dayCountersWidget = new DayCountersWidget(this.plugin, "sidebar");
+    this.dayCountersRow = createDiv({ cls: "cwt-dc-row" });
+    this.layoutDayCounters();
+    if (typeof ResizeObserver !== "undefined") {
+      const resizeObserver = new ResizeObserver(() => this.layoutDayCounters());
+      resizeObserver.observe(calendarEl);
+      this.register(() => resizeObserver.disconnect());
+    }
     // Put the button back if the calendar ever re-creates its header.
     const observer = new MutationObserver(() => {
       const wantFull = !!this.settings?.fullCalendar?.showOpenButton;
       if (!this.menuButton.isConnected || (wantFull && !this.fullButton?.isConnected)) {
         this.placeMenuButton();
+      }
+      if (
+        this.dayCountersWidget &&
+        this.dayCounterActive() &&
+        !this.dayCountersWidget.el.isConnected
+      ) {
+        this.layoutDayCounters();
       }
       applyColorVarsIn(this.containerEl);
     });
@@ -298,6 +326,57 @@ export default class CalendarView extends ItemView {
   refresh(): void {
     this.calendar?.tick();
     this.renderUpcoming();
+    this.layoutDayCounters();
+  }
+
+  private dayCounterActive(): boolean {
+    return !!this.settings &&
+      hasVisibleCounterSlots(this.settings.dayCounters, get(counterToday), "sidebar");
+  }
+
+  /**
+   * Idempotent placement of the Day Counters widget: right of the month title
+   * (between title and right navigation) when there is room, otherwise its
+   * own compact row above the days grid. Never inside `.nav .title`.
+   */
+  private layoutDayCounters(): void {
+    const widget = this.dayCountersWidget;
+    const row = this.dayCountersRow;
+    if (!widget || !row || !this.calendarEl || !this.settings) {
+      return;
+    }
+    if (!this.dayCounterActive()) {
+      widget.el.detach();
+      row.detach();
+      return;
+    }
+    const nav = this.calendarEl.querySelector(".nav");
+    const title = nav?.querySelector(".title");
+    const right = nav?.querySelector(".right-nav");
+    const titleEl = isHtmlElement(title) ? title : null;
+    const rightEl = isHtmlElement(right) ? right : null;
+    const dc = this.settings.dayCounters;
+    const today = get(counterToday);
+    const slots = slotEvents(dc, today);
+    const placement = chooseCounterPlacement({
+      panelWidth: this.calendarEl.clientWidth || this.contentEl.clientWidth || 0,
+      titleWidth: titleEl?.offsetWidth || 110,
+      rightWidth: rightEl?.offsetWidth || 110,
+      slots: slots.map(({ event }) => ({
+        title: event.title,
+        emoji: event.emoji,
+        expanded:
+          (event.displayFormat === "inherit" ? dc.timeFormat : event.displayFormat) === "expanded",
+      })),
+      style: dc.style,
+    });
+    placeCounterWidget({
+      widget: widget.el,
+      calendarEl: this.calendarEl,
+      row,
+      placement: nav && title ? placement : "row",
+    });
+    widget.update();
   }
 
   private renderUpcoming(): void {

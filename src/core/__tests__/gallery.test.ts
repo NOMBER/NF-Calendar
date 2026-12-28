@@ -119,7 +119,7 @@ describe("neighbour-month dimming", () => {
     expect(dimOpacity(200)).toBe("0.9");
   });
   it("setting saved and migrated (v14); missing value = 65", () => {
-    expect(SETTINGS_VERSION).toBe(14);
+    expect(SETTINGS_VERSION).toBe(15);
     expect(defaultFullCalendarSettings().dimOtherMonths).toBe(65);
     const v13 = migrateSettings({ settingsVersion: 13, fullCalendar: { showImages: false, coverPick: "last" } });
     expect(v13.migratedFrom).toBe(13);

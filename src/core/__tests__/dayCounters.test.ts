@@ -1,0 +1,674 @@
+import {
+  addCounterEvent,
+  addDaysIso,
+  addMonthsClamped,
+  addYearsClamped,
+  applyCounterPathRename,
+  assignSlot,
+  calendarBreakdown,
+  changeCounterKind,
+  clearEventFromSlots,
+  countersOfKind,
+  defaultDayCountersSettings,
+  deleteCounterEvent,
+  diffDaysIso,
+  emptyCounterEvent,
+  formatCalendarBreakdown,
+  formatCounterCompact,
+  formatCounterDetails,
+  formatCounterExpanded,
+  formatCounterFor,
+  formatDaysCompact,
+  formatDaysLong,
+  formatWeeksDays,
+  isAutoArchived,
+  isValidIsoDate,
+  moveCounterOrder,
+  moveSlot,
+  nextCountdownOccurrence,
+  parseIsoDate,
+  reconcileCounters,
+  reorderCounterIds,
+  reorderSlots,
+  repeatDescription,
+  resolveCounter,
+  sanitizeCounterColor,
+  sanitizeCounterEvent,
+  sanitizeDayCounters,
+  setSlotCount,
+  slotEvents,
+  sortCounters,
+  todayIso,
+  updateCounterEvent,
+} from "../dayCounters";
+import type { ICounterBackupSnapshot } from "../counterBackup";
+import type { ICountdownEvent, ICountupEvent, IDayCountersSettings } from "../dayCounters";
+import { migrateSettings, SETTINGS_VERSION } from "../settings";
+
+function countdown(over: Partial<ICountdownEvent> = {}): ICountdownEvent {
+  return {
+    kind: "countdown",
+    id: "c1",
+    title: "Event",
+    date: "2026-05-10",
+    emoji: "",
+    color: null,
+    notePath: null,
+    archived: false,
+    pinned: false,
+    order: 0,
+    displayFormat: "inherit",
+    repeat: "none",
+    repeatEvery: 1,
+    afterReach: "archive",
+    ...over,
+  };
+}
+
+function countup(over: Partial<ICountupEvent> = {}): ICountupEvent {
+  return {
+    kind: "countup",
+    id: "u1",
+    title: "Start",
+    date: "2026-01-01",
+    emoji: "",
+    color: null,
+    notePath: null,
+    archived: false,
+    pinned: false,
+    order: 0,
+    displayFormat: "inherit",
+    ...over,
+  };
+}
+
+describe("strict ISO dates and civil day math", () => {
+  it("accepts only real YYYY-MM-DD dates", () => {
+    expect(isValidIsoDate("2024-02-29")).toBe(true);
+    expect(isValidIsoDate("2000-02-29")).toBe(true);
+    expect(isValidIsoDate("2023-02-29")).toBe(false);
+    expect(isValidIsoDate("1900-02-29")).toBe(false);
+    expect(isValidIsoDate("2024-02-30")).toBe(false);
+    expect(isValidIsoDate("2024-13-01")).toBe(false);
+    expect(isValidIsoDate("2024-00-10")).toBe(false);
+    expect(isValidIsoDate("2024-1-1")).toBe(false);
+    expect(isValidIsoDate("2024-01-01T00:00:00Z")).toBe(false);
+    expect(isValidIsoDate("0999-01-01")).toBe(false);
+    expect(isValidIsoDate("")).toBe(false);
+    expect(parseIsoDate(42)).toBeNull();
+  });
+
+  it("counts calendar days without DST drift", () => {
+    expect(diffDaysIso("2024-03-30", "2024-04-01")).toBe(2);
+    expect(diffDaysIso("2024-10-26", "2024-10-28")).toBe(2);
+    expect(diffDaysIso("2026-05-10", "2026-05-10")).toBe(0);
+    expect(diffDaysIso("2026-05-10", "2026-05-09")).toBe(-1);
+  });
+
+  it("adds days/months/years with clamped anchor day", () => {
+    expect(addDaysIso("2024-02-28", 1)).toBe("2024-02-29");
+    expect(addDaysIso("2023-02-28", 1)).toBe("2023-03-01");
+    expect(addMonthsClamped("2026-01-31", 1)).toBe("2026-02-28");
+    expect(addMonthsClamped("2026-01-31", 1) && addMonthsClamped("2026-01-31", 2)).toBe("2026-03-31");
+    expect(addMonthsClamped("2024-01-31", 1)).toBe("2024-02-29");
+    expect(addYearsClamped("2024-02-29", 1)).toBe("2025-02-28");
+    expect(addYearsClamped("2024-02-29", 4)).toBe("2028-02-29");
+  });
+
+  it("todayIso uses local date components", () => {
+    expect(todayIso(new Date(2026, 11, 29, 23, 59))).toBe("2026-12-29");
+    expect(todayIso(new Date(2026, 0, 1, 0, 0))).toBe("2026-01-01");
+  });
+});
+
+describe("countdown states and recurrence", () => {
+  it("today / tomorrow / yesterday", () => {
+    const ev = countdown({ date: "2026-05-10" });
+    expect(resolveCounter(ev, "2026-05-10")).toMatchObject({ status: "today", days: 0, direction: "countdown" });
+    expect(resolveCounter(ev, "2026-05-09")).toMatchObject({ status: "upcoming", days: 1 });
+    expect(resolveCounter(ev, "2026-05-11")).toMatchObject({
+      status: "archived",
+      archived: true,
+      days: 1,
+    });
+  });
+
+  it("afterReach countup shows passed days without negative countdown", () => {
+    const ev = countdown({ date: "2026-05-10", afterReach: "countup" });
+    const r = resolveCounter(ev, "2026-05-11");
+    expect(r).toMatchObject({ direction: "countup", status: "passed", days: 1, archived: false });
+    expect(isAutoArchived(ev, "2026-05-11")).toBe(false);
+  });
+
+  it("monthly 31 Jan -> end of Feb -> 31 Mar without drift", () => {
+    const ev = countdown({ date: "2026-01-31", repeat: "monthly" });
+    expect(nextCountdownOccurrence(ev, "2026-01-31")).toBe("2026-01-31");
+    expect(nextCountdownOccurrence(ev, "2026-02-01")).toBe("2026-02-28");
+    expect(nextCountdownOccurrence(ev, "2026-02-28")).toBe("2026-02-28");
+    expect(nextCountdownOccurrence(ev, "2026-03-01")).toBe("2026-03-31");
+    expect(nextCountdownOccurrence(ev, "2026-04-01")).toBe("2026-04-30");
+    expect(nextCountdownOccurrence(ev, "2026-05-01")).toBe("2026-05-31");
+  });
+
+  it("annual 29 Feb returns 28 Feb in non-leap years and 29 Feb in leap years", () => {
+    const ev = countdown({ date: "2024-02-29", repeat: "yearly" });
+    expect(nextCountdownOccurrence(ev, "2024-02-29")).toBe("2024-02-29");
+    expect(nextCountdownOccurrence(ev, "2025-02-28")).toBe("2025-02-28");
+    expect(nextCountdownOccurrence(ev, "2025-03-01")).toBe("2026-02-28");
+    expect(nextCountdownOccurrence(ev, "2027-03-01")).toBe("2028-02-29");
+    expect(nextCountdownOccurrence(ev, "2028-02-29")).toBe("2028-02-29");
+  });
+
+  it("future repeating anchor counts to the first event, not earlier cycles", () => {
+    const yearly = countdown({ date: "2027-01-10", repeat: "yearly" });
+    expect(nextCountdownOccurrence(yearly, "2026-12-01")).toBe("2027-01-10");
+    expect(resolveCounter(yearly, "2026-12-01")).toMatchObject({ days: 40, status: "upcoming" });
+    const monthly = countdown({ date: "2027-03-15", repeat: "monthly" });
+    expect(nextCountdownOccurrence(monthly, "2027-01-01")).toBe("2027-03-15");
+  });
+
+  it("weekly and every N days repeat from the anchor", () => {
+    const weekly = countdown({ date: "2026-01-01", repeat: "weekly" });
+    expect(nextCountdownOccurrence(weekly, "2026-01-01")).toBe("2026-01-01");
+    expect(nextCountdownOccurrence(weekly, "2026-01-02")).toBe("2026-01-08");
+    const every = countdown({ date: "2026-01-01", repeat: "everyNDays", repeatEvery: 10 });
+    expect(nextCountdownOccurrence(every, "2026-01-02")).toBe("2026-01-11");
+    expect(nextCountdownOccurrence(every, "2026-01-11")).toBe("2026-01-11");
+    expect(nextCountdownOccurrence(every, "2026-01-12")).toBe("2026-01-21");
+  });
+
+  it("repeating event today is 0, next calendar day moves to next cycle", () => {
+    const ev = countdown({ date: "2020-05-10", repeat: "yearly" });
+    expect(resolveCounter(ev, "2026-05-10")).toMatchObject({ status: "today", days: 0, targetDate: "2026-05-10" });
+    expect(resolveCounter(ev, "2026-05-11")).toMatchObject({ status: "upcoming", days: 364, targetDate: "2027-05-10" });
+  });
+
+  it("auto archive is idempotent and clears slots of archived events", () => {
+    const settings: IDayCountersSettings = {
+      ...defaultDayCountersSettings(),
+      events: [
+        countdown({ id: "old", date: "2020-01-01", afterReach: "archive" }),
+        countdown({ id: "keep", date: "2020-01-01", afterReach: "countup" }),
+      ],
+      slotCount: 2,
+      slots: ["old", "keep", null],
+    };
+    const first = reconcileCounters(settings, "2026-05-10");
+    expect(first.changed).toBe(true);
+    expect(first.settings.events.find((e) => e.id === "old")?.archived).toBe(true);
+    expect(first.settings.events.find((e) => e.id === "keep")?.archived).toBe(false);
+    expect(first.settings.slots).toEqual([null, "keep", null]);
+    const second = reconcileCounters(first.settings, "2026-05-10");
+    expect(second.changed).toBe(false);
+    expect(second.settings).toBe(first.settings);
+    // Long absence does not need day-by-day iteration.
+    expect(reconcileCounters(settings, "2099-12-31").settings.events.find((e) => e.id === "old")?.archived).toBe(true);
+  });
+});
+
+describe("countup states and formats", () => {
+  it("past, today and future dates", () => {
+    const ev = countup({ date: "2026-05-10" });
+    expect(resolveCounter(ev, "2026-05-10")).toMatchObject({ status: "counting", days: 0 });
+    expect(resolveCounter(ev, "2026-05-15")).toMatchObject({ status: "counting", days: 5 });
+    expect(resolveCounter(ev, "2026-05-08")).toMatchObject({ status: "notStarted", days: 2 });
+  });
+
+  it("RU/EN plural forms for 0, 1, 2, 5, 11, 21, 22, 101", () => {
+    expect(formatDaysLong(0, "en")).toBe("0 days");
+    expect(formatDaysLong(1, "en")).toBe("1 day");
+    expect(formatDaysLong(2, "en")).toBe("2 days");
+    expect(formatDaysLong(5, "en")).toBe("5 days");
+    expect(formatDaysLong(21, "en")).toBe("21 days");
+    expect(formatDaysCompact(5, "en")).toBe("5 d");
+    expect(formatDaysCompact(5, "ru")).toBe("5 д.");
+    const ru: Array<[number, string]> = [
+      [0, "0 дней"],
+      [1, "1 день"],
+      [2, "2 дня"],
+      [5, "5 дней"],
+      [11, "11 дней"],
+      [21, "21 день"],
+      [22, "22 дня"],
+      [101, "101 день"],
+    ];
+    for (const [n, expected] of ru) expect(formatDaysLong(n, "ru")).toBe(expected);
+    expect(repeatDescription("everyNDays", 3, "ru")).toBe("каждые 3 дня");
+    expect(repeatDescription("yearly", 1, "en")).toBe("yearly");
+  });
+
+  it("weeks + remainder and calendar breakdown (not 30-day months)", () => {
+    expect(formatWeeksDays(0, "en")).toBe("0 days");
+    expect(formatWeeksDays(17, "en")).toBe("2 weeks 3 days");
+    expect(formatWeeksDays(17, "ru")).toBe("2 недели 3 дня");
+    expect(formatWeeksDays(21, "ru")).toBe("3 недели");
+    const b = calendarBreakdown("2024-02-29", "2025-03-01");
+    expect(b.totalDays).toBe(366);
+    expect(b.years).toBe(1);
+    expect(b.days).toBe(1);
+    expect(formatCalendarBreakdown(b, "en")).toBe("1 year 1 day");
+    const twoMonths = calendarBreakdown("2026-01-31", "2026-03-31");
+    expect(twoMonths).toMatchObject({ years: 0, months: 2, days: 0, totalDays: 59 });
+    const notYear = calendarBreakdown("2025-01-01", "2025-12-31");
+    expect(notYear.months).toBe(11);
+    expect(notYear.days).toBe(30);
+    expect(notYear.years).toBe(0);
+  });
+
+  it("formats compact and expanded values", () => {
+    const up = resolveCounter(countup({ date: "2026-01-01" }), "2026-05-10");
+    expect(formatCounterCompact(up, "en")).toBe("129 d");
+    expect(formatCounterCompact(up, "ru")).toBe("129 д.");
+    expect(formatCounterExpanded(up, "ru")).toContain("4 месяца");
+    expect(formatCounterFor(up, "inherit", "expanded", "en")).toContain("4 months");
+    expect(formatCounterFor(up, "days", "expanded", "en")).toBe("129 d");
+    const future = resolveCounter(countup({ date: "2026-05-15" }), "2026-05-10");
+    expect(formatCounterCompact(future, "en")).toBe("in 5 d");
+    expect(formatCounterCompact(future, "ru")).toBe("через 5 д.");
+    const cd = resolveCounter(countdown({ date: "2026-05-10" }), "2026-05-10");
+    expect(formatCounterCompact(cd, "en")).toBe("Today");
+    expect(formatCounterCompact(cd, "ru")).toBe("Сегодня");
+    expect(formatCounterExpanded(cd, "en")).toBe("Today · 2026-05-10");
+    const details = formatCounterDetails(up, "en");
+    expect(details.days).toBe("129 days");
+    expect(details.weeks).toBe("18 weeks 3 days");
+    expect(details.calendar).toContain("4 months");
+  });
+});
+
+describe("CRUD, direction change, order and slots", () => {
+  it("allows equal titles/dates with different ids and keeps order", () => {
+    const a = countdown({ id: "a", title: "Same", date: "2026-01-01", order: 0 });
+    const b = countdown({ id: "b", title: "Same", date: "2026-01-01", order: 1 });
+    let events = addCounterEvent(addCounterEvent([], a), b);
+    expect(events).toHaveLength(2);
+    expect(events.map((e) => e.id)).toEqual(["a", "b"]);
+    events = moveCounterOrder(events, "b", -1);
+    expect(events.map((e) => e.id)).toEqual(["b", "a"]);
+    events = reorderCounterIds(events, ["a", "b"]);
+    expect(events.map((e) => e.id)).toEqual(["a", "b"]);
+    expect(events.map((e) => e.order)).toEqual([0, 1]);
+    expect(deleteCounterEvent(events, "a").map((e) => e.order)).toEqual([0]);
+  });
+
+  it("direction switch preserves common fields and resets incompatible ones", () => {
+    const original = countdown({
+      id: "x",
+      title: "T",
+      date: "2026-02-03",
+      emoji: "🎄",
+      color: "blue",
+      notePath: "Notes/a.md",
+      repeat: "yearly",
+      afterReach: "countup",
+    });
+    const up = changeCounterKind(original, "countup");
+    expect(up).toMatchObject({
+      kind: "countup",
+      id: "x",
+      title: "T",
+      date: "2026-02-03",
+      emoji: "🎄",
+      color: "blue",
+      notePath: "Notes/a.md",
+    });
+    expect("repeat" in up).toBe(false);
+    const back = changeCounterKind(up, "countdown") as ICountdownEvent;
+    expect(back).toMatchObject({ kind: "countdown", id: "x", date: "2026-02-03", repeat: "none", afterReach: "archive" });
+  });
+
+  it("mixed slots: max 3, no duplicate ids, invalid/archived cleaned, reorder", () => {
+    let s = defaultDayCountersSettings();
+    s = {
+      ...s,
+      events: [countdown({ id: "c1", order: 0 }), countup({ id: "u1", order: 1 }), countdown({ id: "c2", order: 2 })],
+    };
+    s = setSlotCount(s, 3);
+    expect(s.slotCount).toBe(3);
+    s = assignSlot(s, 0, "c1");
+    s = assignSlot(s, 1, "u1");
+    s = assignSlot(s, 2, "c1"); // duplicate moves to slot 3
+    expect(s.slots).toEqual([null, "u1", "c1"]);
+    s = reorderSlots(s, 1, 2);
+    expect(s.slots).toEqual([null, "c1", "u1"]);
+    s = moveSlot(s, 2, -1);
+    expect(s.slots).toEqual([null, "u1", "c1"]);
+    s = assignSlot(s, 0, "c1");
+    expect(s.slots).toEqual(["c1", "u1", null]);
+    expect(slotEvents(s).map((x) => x.event.id)).toEqual(["c1", "u1"]);
+    s = clearEventFromSlots(s, "c1");
+    expect(s.slots).toEqual([null, "u1", null]);
+    s = setSlotCount(s, 1);
+    expect(s.slots).toEqual([null, null, null]);
+    const sanitized = sanitizeDayCounters({
+      events: [countdown({ id: "c1" }), countup({ id: "u1" })],
+      slotCount: 3,
+      slots: ["c1", "c1", "missing"],
+    });
+    expect(sanitized.slots).toEqual(["c1", null, null]);
+  });
+
+  it("sorting does not mutate saved manual order", () => {
+    const events = [
+      countdown({ id: "b", date: "2026-09-01", order: 0 }),
+      countdown({ id: "a", date: "2026-06-01", order: 1 }),
+      countup({ id: "u", date: "2026-01-01", order: 2 }),
+    ];
+    const sortedDate = sortCounters(events, "date", "2026-05-10");
+    expect(sortedDate.map((e) => e.id)).toEqual(["u", "a", "b"]);
+    expect(events.map((e) => e.id)).toEqual(["b", "a", "u"]);
+    expect(sortCounters(events, "manual", "2026-05-10").map((e) => e.id)).toEqual(["b", "a", "u"]);
+    expect(sortCounters(events, "days", "2026-05-10").map((e) => e.id)).toEqual(["a", "b", "u"]);
+  });
+
+  it("archived/slots/active filtering helpers", () => {
+    const s = sanitizeDayCounters({
+      events: [
+        countdown({ id: "act", date: "2026-09-01" }),
+        countdown({ id: "arch", date: "2026-01-01", archived: true }),
+        countup({ id: "up", date: "2026-01-01" }),
+      ],
+      slots: ["arch", "act", "up"],
+      slotCount: 3,
+    });
+    expect(s.slots).toEqual([null, "act", "up"]);
+    expect(countersOfKind(s, "all", false).map((e) => e.id)).toEqual(["act", "up"]);
+    expect(countersOfKind(s, "all", true).map((e) => e.id)).toEqual(["arch"]);
+    expect(countersOfKind(s, "countup", false).map((e) => e.id)).toEqual(["up"]);
+  });
+});
+
+describe("sanitising untrusted data.json values", () => {
+  it("drops invalid events, fixes ids/dates/colors/paths and caps the catalog", () => {
+    expect(sanitizeCounterEvent({ kind: "countdown", title: "", date: "2026-01-01" })).toBeNull();
+    expect(sanitizeCounterEvent({ kind: "countdown", title: "x", date: "2026-02-30" })).toBeNull();
+    expect(sanitizeCounterEvent({ kind: "bogus", title: "x", date: "2026-01-01" })).toBeNull();
+    expect(sanitizeCounterEvent({ kind: "countup", title: "x", date: "2026-01-01" })).toMatchObject({
+      kind: "countup",
+    });
+    const fixed = sanitizeCounterEvent({
+      kind: "countdown",
+      id: "bad id!",
+      title: "  T  ",
+      date: "2026-01-01",
+      color: "#AABBCC",
+      notePath: "../secret.md",
+      repeat: "nope",
+      repeatEvery: 999999,
+      afterReach: "nope",
+      emoji: "🎄\u0000",
+    });
+    expect(fixed).toMatchObject({
+      title: "T",
+      color: "#aabbcc",
+      notePath: null,
+      repeat: "none",
+      repeatEvery: 3660,
+      afterReach: "archive",
+      emoji: "🎄",
+    });
+    expect(fixed?.id).toMatch(/^[a-zA-Z0-9_-]{1,40}$/);
+    expect(sanitizeCounterColor("blue")).toBe("blue");
+    expect(sanitizeCounterColor("#ABC")).toBeNull();
+    expect(sanitizeCounterColor("url(x)")).toBeNull();
+    expect(sanitizeCounterColor("")).toBeNull();
+
+    const raw = {
+      events: Array.from({ length: 60 }, (_, i) => ({
+        kind: "countdown",
+        id: "dup",
+        title: `E${i}`,
+        date: "2026-01-01",
+        order: 60 - i,
+      })),
+    };
+    const s = sanitizeDayCounters(raw);
+    expect(s.events).toHaveLength(60);
+    expect(new Set(s.events.map((e) => e.id)).size).toBe(60);
+    expect(s.events[0].order).toBe(0);
+
+    // Defensive limit for a damaged/hostile data.json (normal use is far below).
+    const huge = sanitizeDayCounters({
+      events: Array.from({ length: 1050 }, (_, i) => ({
+        kind: "countdown",
+        id: `e${i}`,
+        title: `T${i}`,
+        date: "2026-01-01",
+        order: i,
+      })),
+    });
+    expect(huge.events).toHaveLength(1000);
+    expect(huge.events[999].id).toBe("e999");
+  });
+
+  it("rejects configDir/unsafe mirror paths and defaults widget switches off", () => {
+    const d = defaultDayCountersSettings();
+    expect(d.showInSidebar).toBe(false);
+    expect(d.showInFullCalendar).toBe(false);
+    expect(d.mirrorPath).toBe("");
+    expect(d.events).toEqual([]);
+    const s = sanitizeDayCounters(
+      {
+        mirrorEnabled: true,
+        mirrorPath: ".obsidian/plugins/x.md",
+        showInSidebar: "yes",
+        slotCount: 99,
+        align: "bogus",
+      },
+      ".obsidian",
+    );
+    expect(s.mirrorPath).toBe("");
+    expect(s.mirrorEnabled).toBe(false);
+    expect(s.showInSidebar).toBe(false);
+    expect(s.slotCount).toBe(3);
+    expect(s.align).toBe("center");
+  });
+});
+
+describe("v14 -> v15 migration and defaults", () => {
+  it("preserves old menu item relative order when adding dayCounters", () => {
+    const old = [
+      { id: "statistics", visible: true },
+      { id: "settings", visible: true },
+      { id: "openToday", visible: false },
+      { id: "importantList", visible: true },
+    ];
+    const migrated = migrateSettings({ settingsVersion: 14, menuItems: old }).settings.menuItems;
+    const oldOrder = migrated.map((p) => p.id).filter((id) => old.some((o) => o.id === id));
+    expect(oldOrder).toEqual(old.map((o) => o.id));
+    expect(migrated.find((p) => p.id === "dayCounters")?.visible).toBe(true);
+    expect(migrated.find((p) => p.id === "openToday")?.visible).toBe(false);
+  });
+
+  it("bumps settings version and adds empty off-by-default dayCounters", () => {
+    expect(SETTINGS_VERSION).toBe(15);
+    const fresh = migrateSettings(null).settings;
+    expect(fresh.settingsVersion).toBe(15);
+    expect(fresh.dayCounters).toEqual(defaultDayCountersSettings());
+  });
+
+  it("keeps every existing v14 field including menu order, holidays, templates, photos and covers", () => {
+    const v14 = {
+      settingsVersion: 14,
+      language: "ru",
+      dotsMode: "words",
+      weekStart: "monday",
+      shouldConfirmBeforeCreate: false,
+      openDailyOnStartup: true,
+      startupTabPosition: "right",
+      dateFieldFormat: "YYYY-MM-DD",
+      missingFromOpenNote: false,
+      localeOverride: "ru",
+      daily: { enabled: true, folder: "Daily", format: "YYYY/YYYY-MM-DD", template: "T.md", folderLayout: "year-month" },
+      weekly: { enabled: true, folder: "W", format: "gggg-[W]ww", template: "TW.md", folderLayout: "year" },
+      monthly: { enabled: true, folder: "M", format: "YYYY-MM", template: "TM.md", folderLayout: "flat" },
+      useWeekdayTemplates: true,
+      weekdayTemplates: {
+        monday: "T/Mon.md",
+        tuesday: "",
+        wednesday: "",
+        thursday: "",
+        friday: "",
+        saturday: "",
+        sunday: "",
+      },
+      templateRules: [
+        {
+          id: "r1",
+          name: "NY",
+          enabled: true,
+          condition: { type: "annual", monthDay: "01-01" },
+          template: "T/NY.md",
+          appliesTo: ["day"],
+        },
+      ],
+      importantDays: {
+        "2026-11-10": { color: "blue", prepDays: 5, events: [{ id: "e1", title: "Exam" }] },
+      },
+      dismissedUpcoming: ["i:2026-11-10:e1"],
+      upcomingFilter: "important",
+      hideUpcomingFilter: true,
+      lastOrganize: { at: "x", moves: [{ from: "A/a.md", to: "A/2026/a.md", year: "2026" }] },
+      showUpcoming: false,
+      showHolidayMarks: false,
+      showImportantMarks: false,
+      upcomingCollapsed: true,
+      upcomingHorizonDays: 30,
+      showTemplatePreview: false,
+      holidaysFolder: "Holidays",
+      holidayDateOrder: "monthFirst",
+      holidayPattern: "DD_MM",
+      menuPosition: "toolbar",
+      menuItems: [
+        { id: "settings", visible: true },
+        { id: "openToday", visible: false },
+        { id: "statistics", visible: true },
+      ],
+      random: {
+        ranges: [{ kind: "year", year: 2026, month: 1, days: 7, from: "", to: "" }],
+        skipEmpty: true,
+      },
+      statsView: { mode: "charts", metric: "tasks", kind: "line" },
+      fullCalendar: {
+        showImages: false,
+        coverPick: "last",
+        rememberImages: false,
+        useCoverProperty: false,
+        showOpenButton: true,
+        dimOtherMonths: 25,
+      },
+    };
+    const { settings, migratedFrom } = migrateSettings(v14, {}, ".obsidian");
+    expect(migratedFrom).toBe(14);
+    expect(settings.settingsVersion).toBe(15);
+    for (const key of Object.keys(v14)) {
+      if (key === "settingsVersion" || key === "menuItems") continue;
+      expect(settings[key as keyof typeof settings]).toEqual(v14[key as keyof typeof v14]);
+    }
+    // Existing menu order/visibility preserved; the new item is added visibly near openFullCalendar.
+    expect(settings.menuItems.find((p) => p.id === "settings")).toEqual({ id: "settings", visible: true });
+    expect(settings.menuItems.find((p) => p.id === "openToday")).toEqual({
+      id: "openToday",
+      visible: false,
+    });
+    expect(settings.menuItems.find((p) => p.id === "dayCounters")?.visible).toBe(true);
+    expect(settings.dayCounters).toEqual(defaultDayCountersSettings());
+  });
+
+  it("malformed dayCounters does not break migration", () => {
+    const { settings } = migrateSettings({ settingsVersion: 14, dayCounters: "broken" });
+    expect(settings.dayCounters).toEqual(defaultDayCountersSettings());
+    const damaged = migrateSettings({
+      settingsVersion: 14,
+      dayCounters: {
+        events: [null, 5, { kind: "countdown", title: "", date: "bad" }],
+        slots: "x",
+        mirrorPath: "../outside.md",
+        preRestore: { format: "nf-calendar-day-counters", version: 99 },
+      },
+    }).settings.dayCounters;
+    expect(damaged.events).toEqual([]);
+    expect(damaged.slots).toEqual([null, null, null]);
+    expect(damaged.mirrorPath).toBe("");
+    expect(damaged.preRestore).toBeNull();
+  });
+
+  it("keeps a valid preRestore snapshot and rejects an invalid one", () => {
+    const snapshot: ICounterBackupSnapshot = {
+      format: "nf-calendar-day-counters",
+      version: 1,
+      events: [countdown({ id: "old" })],
+      slotCount: 1,
+      slots: ["old", null, null],
+      align: "left",
+      style: "cards",
+      labelFormat: "title",
+      timeFormat: "expanded",
+      showInSidebar: true,
+      showInFullCalendar: false,
+      collapsed: false,
+      collapsedFull: false,
+    };
+    const kept = migrateSettings({
+      settingsVersion: 14,
+      dayCounters: { preRestore: snapshot },
+    }).settings.dayCounters.preRestore;
+    expect(kept).toEqual(snapshot);
+  });
+});
+
+describe("linked note and mirror path rename", () => {
+  it("updates file and folder renames for linked notes and the meta note; missing note path stays", () => {
+    const dc = sanitizeDayCounters({
+      events: [
+        countdown({ id: "a", notePath: "Projects/Old.md" }),
+        countup({ id: "b", notePath: "Projects/Old/child.md" }),
+        countdown({ id: "c", notePath: "Other/Keep.md" }),
+        countup({ id: "d", notePath: null }),
+      ],
+      mirrorEnabled: true,
+      mirrorPath: "Meta/Counters.md",
+    });
+    const fileRename = applyCounterPathRename(dc, "Projects/Old.md", "Projects/New.md");
+    expect(fileRename.changed).toBe(true);
+    expect(fileRename.settings.events.find((e) => e.id === "a")?.notePath).toBe("Projects/New.md");
+    expect(fileRename.settings.events.find((e) => e.id === "c")?.notePath).toBe("Other/Keep.md");
+    const folderRename = applyCounterPathRename(dc, "Projects", "Archive");
+    expect(folderRename.settings.events.find((e) => e.id === "a")?.notePath).toBe("Archive/Old.md");
+    expect(folderRename.settings.events.find((e) => e.id === "b")?.notePath).toBe(
+      "Archive/Old/child.md",
+    );
+    const mirrorRename = applyCounterPathRename(dc, "Meta", "Backup");
+    expect(mirrorRename.settings.mirrorPath).toBe("Backup/Counters.md");
+    const mirrorFileRename = applyCounterPathRename(dc, "Meta/Counters.md", "Meta/Renamed.md");
+    expect(mirrorFileRename.settings.mirrorPath).toBe("Meta/Renamed.md");
+    const unrelated = applyCounterPathRename(dc, "Elsewhere/x.md", "Elsewhere/y.md");
+    expect(unrelated.changed).toBe(false);
+    expect(unrelated.settings).toBe(dc);
+    // A deleted linked note does not delete the event or clear its path.
+    const kept = sanitizeDayCounters({
+      events: [countdown({ id: "missing", notePath: "Deleted/Note.md" })],
+    });
+    expect(kept.events).toHaveLength(1);
+    expect(kept.events[0].notePath).toBe("Deleted/Note.md");
+  });
+});
+
+describe("empty event creation and update", () => {
+  it("creates defaults and updates in place without changing order", () => {
+    const ev = emptyCounterEvent("countdown", "2026-05-10", 3) as ICountdownEvent;
+    expect(ev).toMatchObject({
+      kind: "countdown",
+      title: "",
+      date: "2026-05-10",
+      repeat: "none",
+      afterReach: "archive",
+      order: 3,
+    });
+    const up = emptyCounterEvent("countup", "2026-05-10") as ICountupEvent;
+    expect(up.kind).toBe("countup");
+    const events = [{ ...ev, title: "A", order: 5 }];
+    const updated = updateCounterEvent(events, { ...ev, title: "B", order: 0 });
+    expect(updated[0]).toMatchObject({ title: "B", order: 5 });
+  });
+});
