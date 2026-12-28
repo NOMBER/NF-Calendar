@@ -1,5 +1,7 @@
 # Архитектура NF-Calendar
 
+**1.3.0 (settings v15):** модуль счётчиков дней `core/dayCounters.ts` (модели, строгие ISO-даты, повторения, состояния, форматирование, слоты), `core/counterBackup.ts` (версионированный снимок, маркированный блок, восстановление), `io/counterBackup.ts` (доступ к vault, безопасное зеркало, статусы), `ui/dayCounters.ts` + `ui/dayCountersLayout.ts` (виджет и раскладка), `ui/dayCountersView.ts` (менеджер `nf-calendar-day-counters`), `ui/modals/dayCounter.ts`, `slotPicker.ts`, `counterBackup.ts`. Один общий lifecycle в `main.ts` (таймер/focus/visibility для локальной даты, reconcile автоархива, очередь зеркала). `ISettings.dayCounters` добавляется миграцией 14 → 15; старые поля не меняются.
+
 **2.12.0:** `IRandomPrefs.ranges[]` (union pick / dedupe), dice quick-open + `openRandomSaved` menu item (default hidden), Organize buttons use `.cwt-button-row`.
 
 Плагин разделён на три слоя. Зависимости направлены только вниз: `ui` → `io` → `core`.
@@ -20,7 +22,9 @@ src/
 │   ├── organize.ts      План раскладки по годам / годам+месяцам (пропуски, конфликты), кандидаты путей (flat / year / year-month), план отмены
 │   ├── holidays.ts      Праздники из папки: разбор даты в имени (DD.MM, MM-DD, YYYY-MM-DD, свой шаблон), индекс, возраст
 │   ├── charts.ts        Подготовка данных для графиков: ряды, шкала, нарастающий итог, доли ✓, дуги кольца
-│   ├── settings.ts      Формат data.json, миграция 1.x → … → 10, журнал lastOrganize, валидация и лимиты
+│   ├── settings.ts      Формат data.json, миграция 1.x → … → 15, журнал lastOrganize, валидация и лимиты
+│   ├── dayCounters.ts   Счётчики дней: типы countdown/countup, строгие даты и гражданские дни, повторения с клампингом, reconcile автоархива, форматы RU/EN, слоты/порядок, sanitize (лимит 1000 событий)
+│   ├── counterBackup.ts Версионированный снимок счётчиков, маркированная секция, экранирование, preview/merge/replace restore
 │   ├── i18n.ts          Строки интерфейса en / ru
 │   └── __tests__/       Jest-тесты (включая security.test.ts: пути, data.json, ReDoS)
 ├── io/                Доступ к хранилищу через Obsidian API
@@ -28,11 +32,16 @@ src/
 │   ├── notes.ts         Единый резолвер путей notePaths/findNote (ожидаемый → другая раскладка → индекс по дате), поиск, создание (без перезаписи), рендер шаблона, перенос задач
 │   ├── noteStats.ts     Слова и задачи заметки для окна статистики
 │   ├── holidays.ts      Кэш-индекс папки праздников (svelte store), пересборка только по событиям папки
+│   ├── counterBackup.ts Зеркало счётчиков в выбранной мета-заметке: проверка пути (не ежедневник/шаблон/праздники/конфиг), ownership по hash, запись только блока через vault.process, восстановление/связи
 │   └── external.ts      Единственное место, где читаются настройки Daily Notes / Periodic Notes (импорт, миграция)
 └── ui/                Интерфейс
     ├── view.ts          Панель календаря (ItemView) + Svelte-компонент Calendar.svelte
+    ├── dayCounters.ts   Компактный виджет счётчиков (слоты, выбор, drag/reorder, collapse), без перерисовки сетки
+    ├── dayCountersLayout.ts Чистый выбор раскладки (шапка/строка) и идемпотентный монтаж в DOM
+    ├── dayCountersView.ts ItemView менеджера счётчиков (вкладки, поиск, сортировка, карточки, действия)
+    ├── counterState.ts  Svelte-хранилища локальной даты, ревизии и статуса зеркала счётчиков
     ├── menus.ts         Меню ⋯, контекстные меню дня, недели и заголовка месяца
-    ├── settingsTab.ts   Вкладка настроек
+    ├── settingsTab.ts   Вкладка настроек (включая секцию Day counters и статус мета-заметки)
     ├── templatePreview.ts  Подсказка с шаблоном при наведении на пустой день
     ├── upcoming.ts      Блок «Ближайшие важные дни» (важные дни + праздники, фильтр, завершить/убрать)
     ├── charts.ts        SVG-графики (createElementNS, CSS-переменные темы, подсказки)
@@ -79,6 +88,7 @@ src/
    (`$set({displayedMonth})`) или `showStatistics`. Правый клик по заголовку по-прежнему открывает главное меню.
 10. **Кнопка ⋯.** `view.placeMenuButton` ставит кнопку в `.right-nav` / перед заголовком / в отдельную строку по
     `menuPosition`; `MutationObserver` возвращает её, если Svelte перерисовал шапку.
+11. **Счётчики дней.** `main.onload` поднимает один lifecycle: `counterToday` + reconcile автоархива по локальной дате (интервал/focus/visibility), без таймеров на каждый view. `ui/view` монтирует виджет рядом с `.nav .title` или в отдельную строку над сеткой через `dayCountersLayout`; `fullCalendar` обновляет только зону виджета, не пересоздавая ячейки/фото. `writeOptions` после `saveData` сравнивает снимок `dayCounters` и ставит коалесцированную задачу зеркала; `io/counterBackup` проверяет путь/ownership/hash, пишет только маркированный блок и возвращает статус. Восстановление — только явной командой с preview и отдельным подтверждением полной замены; `data.json` остаётся источником истины.
 
 ## Правила безопасности
 

@@ -9,7 +9,7 @@ This is a fork of [Calendar](https://github.com/liamcain/obsidian-calendar-plugi
 the MIT license (see [LICENSE](LICENSE)). All credit for the original calendar view goes to him; the original README is
 kept in [README.original.md](README.original.md).
 
-- Plugin id: `nf-calendar`, version 1.2.0
+- Plugin id: `nf-calendar`, version 1.3.0
 - Requires Obsidian **1.8.7+**, works on desktop and mobile
 - Interface in **English and Russian**
 - Source and releases: [github.com/NOMBER/NF-Calendar](https://github.com/NOMBER/NF-Calendar)
@@ -180,6 +180,28 @@ Right-click a day and choose **Mark as important…** to give it a title, a colo
 <p align="center">
   <img src="images/important-days.jpg" width="320" alt="Calendar with colored outlines on important days and the Upcoming important days list">
 </p>
+
+## Day counters
+
+Added in 1.3.0. A standalone catalog of user-created events, separate from **Holidays** and **Important days** (nothing is imported from them and they are not changed).
+
+- **Countdown** (“to the event”): days until a date, 0 = today. Optional repeat: monthly, yearly, weekly or every N calendar days. Monthly/yearly repeats keep the original day: 31 Jan → 28/29 Feb → 31 Mar; 29 Feb stays 29 Feb in leap years. A repeat whose anchor is in the future counts to that first date. One-time countdowns can, from the next day, move to a reversible archive automatically or continue as a count up from the original date. On the day itself the counter shows 0 / Today; on the next calendar day it moves on.
+- **Count up** (“since the event”): unlimited days since a date (0 = today). A future date is kept and shown as “starts in N days” instead of being rejected. In the manager you also see total days, full weeks + remainder and calendar years/months/days (not 30-day months or “365 days = always a year”).
+- Dates are stored as ISO `YYYY-MM-DD`; calculations use local civil dates, so DST and time zones do not add or drop a day. Idle time is handled without iterating day by day.
+- **Widget**: enable it in **Settings → Day counters → Show in sidebar calendar / Show in full calendar** (both off by default; the calendar stays unchanged until enabled). 1–3 slots can mix both kinds. The widget sits right of the month title when there is room, otherwise on its own compact row above the grid; it never nests inside the month title, so navigation and title clicks work as before. Chips or small cards, left/center/right alignment, emoji / emoji + title / title labels, optional colour, collapse per view, drag-and-drop reorder and up/down buttons for touch. The separate arrow button opens a searchable picker for that slot (choose, clear, open manager). Clicking the counter opens the linked note if it exists, otherwise the corresponding daily note. An empty/disabled widget takes no space.
+- **Manager tab**: command **Open day counters**, ⋯ menu item **Day counters** (visible by default, reorderable/hideable in Settings → ⋯ menu), or the button in Settings → Day counters. Tabs All / Countdown / Count up, active/archive filter, search, manual/date/days sorting (does not overwrite manual order), pin, archive/restore, delete confirmation, open note, go to date (shows the day in the calendar without creating a note), and a shared create/edit dialog.
+- **Localization**: all labels, tooltips, commands and errors in English and Russian.
+
+**Meta note backup/restore**
+
+Settings → Day counters → Meta note backup can mirror the whole module (both groups, archive, manual order, slots, display settings) into one dedicated Markdown note (for example `Meta/NF-Calendar Counters.md`). No path is set and no file or folder is created by default.
+
+- The meta note contains readable sections and a versioned fenced JSON snapshot with explicit start/end markers. Daily/weekly/monthly notes, templates, the holidays folder and the config folder are rejected; unsafe paths are never written.
+- `data.json` stays the source of truth. The note is updated after confirmed saves, only on significant changes, serialized/coalesced, and only inside the marked block — user text before/after the block is kept. Existing files without markers need confirmation before a block is added; external edits, unknown formats or a different snapshot are reported as conflicts and never overwritten automatically.
+- Date links use your daily folder/format/layout (including year and year-month folders) and do not create daily notes. Renaming a linked note or folder updates the stored path; deleting a note keeps the event and shows a missing-link warning. A deleted meta note is not recreated automatically.
+- **Restore from meta note…** validates format/version/limits/IDs/paths and shows a preview (counts, added events, ID conflicts). Choose safe merge, merge preferring backup versions on conflicts, or full replace with a separate confirmation and an optional copy of the current catalog (Undo in settings). Other plugin settings are not touched.
+
+**Privacy and limitations**: fully offline, no network, no new dependencies, no background writes. Day Counters do not add OS notifications, tasks, sync, import from holidays/Important days, or arbitrary two-way Markdown import.
 
 ## The ⋯ menu
 
