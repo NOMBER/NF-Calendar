@@ -17,7 +17,9 @@ import {
   replaceCounterBackupBlock,
 } from "src/core/counterBackup";
 import type {
+  CounterNoteLinkResolver,
   ICounterBackupSnapshot,
+  ICounterNoteLinkTarget,
   IExtractedBackup,
 } from "src/core/counterBackup";
 import { relativeNotePath, sanitizeVaultPath, parentFolders, cleanFolder } from "src/core/paths";
@@ -135,8 +137,10 @@ export function buildMirrorBlock(
 ): string {
   const snapshot = buildCounterSnapshot(dc);
   let index: Record<string, TFile> | null = null;
+  const resolveNoteLink = makeCounterNoteLinkResolver(app, dc.mirrorPath);
   return renderCounterBackupBlock(snapshot, {
     lang,
+    resolveNoteLink,
     resolveDaily: (iso) => {
       const m = window.moment(iso, "YYYY-MM-DD", true);
       if (!m.isValid()) return { path: null, exists: false };
@@ -149,6 +153,220 @@ export function buildMirrorBlock(
       };
     },
   });
+}
+
+function noteBaseName(path: string): string {
+  const clean = (path || "").replace(/\\/g, "/");
+  const base = clean.split("/").pop() || clean;
+  return base.replace(/\.md$/i, "");
+}
+
+function markdownFiles(app: App): TFile[] {
+  try {
+    if (typeof app.vault.getMarkdownFiles === "function") {
+      return app.vault.getMarkdownFiles();
+    }
+    if (typeof app.vault.getAllLoadedFiles === "function") {
+      return app.vault
+        .getAllLoadedFiles()
+        .filter((f): f is TFile => f instanceof TFile && /\.md$/i.test(f.path));
+    }
+  } catch {
+    /* fall back to exact target */
+  }
+  return [];
+}
+
+/**
+ * Pick the short wikilink form using Obsidian's current resolver:
+ * - unique basename -> [[Name]]
+ * - same-name collision -> [[Folder/Name|Name]]
+ * - missing target -> null (caller falls back to the full path).
+ */
+export function resolveCounterNoteLinkTarget(
+  app: App,
+  notePath: string,
+  sourcePath = "",
+): ICounterNoteLinkTarget | null {
+  const safe = sanitizeVaultPath(notePath, app.vault.configDir);
+  if (!safe || !/\.md$/i.test(safe)) return null;
+  const target = resolveLinkedCounterNote(app, safe);
+  if (!target) return null;
+  const basename = target.basename || noteBaseName(target.path);
+  const allMd = markdownFiles(app);
+  const sameName = allMd.filter(
+    (f) => (f.basename || noteBaseName(f.path)).toLowerCase() === basename.toLowerCase(),
+  );
+  const exactTarget = (f: TFile): boolean =>
+    f.path.toLowerCase() === target.path.toLowerCase();
+  const metadata = app.metadataCache;
+  const uniqueName =
+    (allMd.length === 0 || (sameName.length === 1 && exactTarget(sameName[0]))) &&
+    basename.length > 0;
+  if (uniqueName) {
+    const dest = metadata?.getFirstLinkpathDest?.(basename, sourcePath);
+    if (typeof metadata?.getFirstLinkpathDest !== "function") {
+      return { target: basename, alias: null };
+    }
+    if (dest instanceof TFile && exactTarget(dest)) {
+      return { target: basename, alias: null };
+    }
+  }
+  return { target: target.path.replace(/\.md$/i, ""), alias: basename };
+}
+
+export function makeCounterNoteLinkResolver(
+  app: App,
+  sourcePath = "",
+): CounterNoteLinkResolver {
+  return (notePath) => resolveCounterNoteLinkTarget(app, notePath, sourcePath);
+}
+
+function extractWikiTargets(block: string): string[] {
+  const out: string[] = [];
+  const re = /\[\[([^\]\r\n]+)\]\]/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(block)) !== null) {
+    const raw = match[1];
+    let target = "";
+    let escaped = false;
+    for (const ch of raw) {
+      if (escaped) {
+        target += ch;
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\") {
+        escaped = true;
+        continue;
+      }
+      if (ch === "|") break;
+      target += ch;
+    }
+    out.push(target.trim());
+  }
+  return out;
+}
+
+function stripWikiLinks(block: string): string {
+  return block.replace(/\[\[[^\]\r\n]*\]\]/g, "[[LINK]]");
+}
+
+function resolveWikiTargetPath(app: App, target: string, sourcePath: string): string | null {
+  if (!target) return null;
+  const metadata = app.metadataCache;
+  if (typeof metadata?.getFirstLinkpathDest === "function") {
+    const dest = metadata.getFirstLinkpathDest(target, sourcePath);
+    if (dest instanceof TFile) return normalizePath(dest.path).toLowerCase();
+    // Fall through to a direct vault lookup while the cache is settling
+    // after a rename.
+  }
+  const clean = target.replace(/^\/+/, "");
+  const candidates = /\.md$/i.test(clean) ? [clean] : [`${clean}.md`, clean];
+  for (const candidate of candidates) {
+    const file = app.vault.getAbstractFileByPath(normalizePath(candidate));
+    if (file instanceof TFile) return normalizePath(file.path).toLowerCase();
+  }
+  if (!clean.includes("/")) {
+    const matches = markdownFiles(app).filter(
+      (f) => (f.basename || noteBaseName(f.path)).toLowerCase() === clean.toLowerCase(),
+    );
+    if (matches.length === 1) return normalizePath(matches[0].path).toLowerCase();
+  }
+  return null;
+}
+
+function linkTargetsMatch(
+  app: App,
+  currentBlock: string,
+  expectedBlock: string,
+  sourcePath: string,
+): boolean {
+  const current = extractWikiTargets(currentBlock);
+  const expected = extractWikiTargets(expectedBlock);
+  if (current.length !== expected.length) return false;
+  for (let i = 0; i < current.length; i++) {
+    if (current[i] === expected[i]) continue;
+    const curPath = resolveWikiTargetPath(app, current[i], sourcePath);
+    const expPath = resolveWikiTargetPath(app, expected[i], sourcePath);
+    if (!curPath || !expPath || curPath !== expPath) return false;
+  }
+  return true;
+}
+
+function sortDeep(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortDeep);
+  if (value && typeof value === "object") {
+    const src = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(src).sort()) out[key] = sortDeep(src[key]);
+    return out;
+  }
+  return value;
+}
+
+function humanBlockPart(block: string): string {
+  return block.replace(/```json[\s\S]*?```/g, "```json\n```");
+}
+
+/** Old path disappeared and new path exists: consistent with a real rename. */
+function isRenamedNotePath(app: App, oldPath: unknown, newPath: unknown): boolean {
+  if (typeof oldPath !== "string" || typeof newPath !== "string") return false;
+  if (!oldPath || !newPath || oldPath === newPath) return false;
+  const oldFile = app.vault.getAbstractFileByPath(normalizePath(oldPath));
+  const newFile = app.vault.getAbstractFileByPath(normalizePath(newPath));
+  return !oldFile && newFile instanceof TFile;
+}
+
+function snapshotsMatchExceptRenamedNotes(
+  app: App,
+  oldSnap: ICounterBackupSnapshot,
+  newSnap: ICounterBackupSnapshot,
+): boolean {
+  if (oldSnap.events.length !== newSnap.events.length) return false;
+  for (let i = 0; i < oldSnap.events.length; i++) {
+    const oldEv = oldSnap.events[i];
+    const newEv = newSnap.events[i];
+    if (oldEv.id !== newEv.id) return false;
+    if (oldEv.notePath !== newEv.notePath) {
+      if (!isRenamedNotePath(app, oldEv.notePath, newEv.notePath)) return false;
+    }
+  }
+  const withoutNotePaths = (snap: ICounterBackupSnapshot) => ({
+    ...snap,
+    events: snap.events.map(({ notePath: _notePath, ...rest }) => rest),
+  });
+  return (
+    JSON.stringify(sortDeep(withoutNotePaths(oldSnap))) ===
+    JSON.stringify(sortDeep(withoutNotePaths(newSnap)))
+  );
+}
+
+/**
+ * True when the meta note differs from the new generated block only because
+ * Obsidian automatically rewrote wikilink targets after a note/folder rename.
+ * The readable non-link content must match the newly expected block, every
+ * wikilink must resolve to the same destination, and the stored snapshot must
+ * match the new one except for renamed note paths; any other text/JSON edit
+ * stays a conflict.
+ */
+function isBenignLinkRewrite(
+  app: App,
+  ex: IExtractedBackup,
+  expectedBlock: string,
+  sourcePath: string,
+): boolean {
+  if (!ex.block || !ex.snapshot || ex.error) return false;
+  const expected = extractCounterBackup(expectedBlock, app.vault.configDir);
+  if (!expected.found || expected.error || !expected.snapshot) return false;
+  if (!linkTargetsMatch(app, ex.block, expectedBlock, sourcePath)) return false;
+  if (
+    stripWikiLinks(humanBlockPart(ex.block)) !==
+    stripWikiLinks(humanBlockPart(expectedBlock))
+  ) {
+    return false;
+  }
+  return snapshotsMatchExceptRenamedNotes(app, ex.snapshot, expected.snapshot);
 }
 
 export type MirrorState =
@@ -205,6 +423,7 @@ export async function checkCounterMirrorStatus(
   app: App,
   settings: ISettings,
   dc: IDayCountersSettings,
+  lang?: "en" | "ru",
 ): Promise<IMirrorSyncResult> {
   if (!dc.mirrorEnabled || !dc.mirrorPath) {
     return { state: "disabled", path: dc.mirrorPath, wrote: false };
@@ -230,6 +449,20 @@ export async function checkCounterMirrorStatus(
     if (!ex.found) return { state: "unowned", path, wrote: false, needsConfirm: "append" };
     if (ex.error) return { state: "conflict", path, wrote: false, needsConfirm: "overwrite" };
     if (!dc.mirrorHash || ex.hash !== dc.mirrorHash) {
+      const expected = buildMirrorBlock(app, settings, dc, lang ?? "en");
+      if (
+        dc.mirrorHash &&
+        ex.snapshot &&
+        isBenignLinkRewrite(app, ex, expected, path)
+      ) {
+        return {
+          state: "saved",
+          path,
+          hash: ex.hash,
+          at: dc.mirrorSavedAt || undefined,
+          wrote: false,
+        };
+      }
       return { state: "conflict", path, wrote: false, needsConfirm: "overwrite" };
     }
     return {
@@ -363,7 +596,13 @@ export async function syncCounterMirror(
     return conflictState(path, "conflict");
   }
 
-  const owned = !!dc.mirrorHash && ex.hash === dc.mirrorHash;
+  const ownedHash = !!dc.mirrorHash && ex.hash === dc.mirrorHash;
+  const benignRewrite =
+    !ownedHash &&
+    !!dc.mirrorHash &&
+    !!ex.snapshot &&
+    isBenignLinkRewrite(app, ex, block, path);
+  const owned = ownedHash || benignRewrite;
   const externalChange = !owned;
   if (externalChange) {
     if (opts.mode === "explicit" && opts.confirmOverwrite) {

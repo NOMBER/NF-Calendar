@@ -7,8 +7,8 @@ import { getLanguage, t } from "src/core/i18n";
 import type { I18nKey } from "src/core/i18n";
 import {
   COUNTER_SORTS,
+  formatCounterCardValue,
   formatCounterDetails,
-  formatCounterFor,
   formatDaysLong,
   isAutoArchived,
   repeatDescription,
@@ -24,6 +24,14 @@ import type {
 import { clearEventFromSlots } from "src/core/dayCounters";
 import { resolveLinkedCounterNote } from "src/io/counterBackup";
 import { ConfirmationModal } from "src/ui/modals/confirm";
+import { SlotConflictModal } from "src/ui/modals/slotConflict";
+import {
+  applySlotAssignment,
+  slotEventLabel,
+  slotMenuState,
+} from "src/ui/dayCounterSlotMenu";
+import type { ISlotMenuEntry, ISlotMenuState } from "src/ui/dayCounterSlotMenu";
+import { showExclusiveMenu } from "src/ui/exclusiveMenu";
 import { counterRevision, counterToday } from "src/ui/counterState";
 import { settings } from "src/ui/stores";
 import { setColorAttr } from "src/ui/colors";
@@ -268,20 +276,22 @@ export default class DayCountersView extends ItemView {
     if (resolved.archived) {
       badges.createSpan({ cls: "cwt-dc-badge", text: t("manager.inArchive") });
     }
-    const slotIdx = dc.slots
-      .slice(0, dc.slotCount)
-      .findIndex((id) => id === ev.id);
+    const slotState = slotMenuState(dc, ev.id);
+    const slotIdx = slotState.currentSlot;
     if (slotIdx >= 0) {
+      const hidden = dc.widgetPlacement === "auto" && slotIdx >= slotState.visibleLimit;
       badges.createSpan({
-        cls: "cwt-dc-badge cwt-dc-slot-badge",
-        text: t("dc.widget.slotN", { n: slotIdx + 1 }),
+        cls: `cwt-dc-badge cwt-dc-slot-badge${hidden ? " is-hidden-slot" : ""}`,
+        text: hidden
+          ? `${t("dc.widget.slotN", { n: slotIdx + 1 })} · ${t("dc.slotMenu.hidden")}`
+          : t("dc.widget.slotN", { n: slotIdx + 1 }),
       });
     }
 
     const value = card.createDiv({ cls: "cwt-dc-card-value" });
     value.createSpan({
       cls: "cwt-dc-card-number",
-      text: formatCounterFor(resolved, ev.displayFormat, dc.timeFormat, lang),
+      text: formatCounterCardValue(resolved, ev.displayFormat, dc.timeFormat, lang),
     });
 
     const dateLine = card.createDiv({ cls: "cwt-dc-card-date" });
@@ -336,16 +346,19 @@ export default class DayCountersView extends ItemView {
 
     if (ev.notePath) {
       const noteLine = card.createDiv({ cls: "cwt-dc-card-note" });
-      const exists = !!resolveLinkedCounterNote(this.plugin.app, ev.notePath);
+      const linked = resolveLinkedCounterNote(this.plugin.app, ev.notePath);
+      const exists = !!linked;
+      const name = linked?.basename || noteBasename(ev.notePath);
       noteLine.toggleClass("is-missing", !exists);
-      noteLine.setText(exists ? ev.notePath : `${ev.notePath} — ${t("manager.missingNote")}`);
+      noteLine.setText(exists ? name : `${name} — ${t("manager.missingNote")}`);
+      noteLine.setAttr("title", ev.notePath);
     }
 
     const actions = card.createDiv("cwt-dc-card-actions");
     const action = (
       icon: string,
       label: string,
-      fn: () => void | Promise<void>,
+      fn: (button: HTMLButtonElement) => void | Promise<void>,
       opts: { disabled?: boolean; cls?: string } = {},
     ) => {
       const b = actions.createEl("button", {
@@ -354,7 +367,11 @@ export default class DayCountersView extends ItemView {
       });
       setIcon(b, icon);
       b.disabled = !!opts.disabled;
-      b.addEventListener("click", () => launch(() => fn()));
+      b.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        launch(() => fn(b));
+      });
       return b;
     };
     action(
@@ -381,6 +398,12 @@ export default class DayCountersView extends ItemView {
       },
     );
     action(
+      "calendar-plus",
+      t("dc.action.placeInCalendar"),
+      (button) => this.openSlotMenu(ev, button),
+      { disabled: resolved.archived },
+    );
+    action(
       "minus-circle",
       t("dc.action.removeSlot"),
       async () => {
@@ -396,11 +419,115 @@ export default class DayCountersView extends ItemView {
       () => this.plugin.setCounterArchived(ev.id, !resolved.archived),
     );
     action(
-      "trash",
+      "trash-2",
       t("dc.action.delete"),
       () => this.confirmDelete(ev),
-      { cls: "mod-warning" },
+      { cls: "cwt-dc-action-danger" },
     );
+  }
+
+  private openSlotMenu(ev: CounterEvent, anchor: HTMLElement): void {
+    const dc = this.plugin.options.dayCounters;
+    const state = slotMenuState(dc, ev.id);
+    const rect = anchor.getBoundingClientRect();
+    showExclusiveMenu(
+      `dc-manager-slot-${ev.id}`,
+      (menu) => {
+        for (const entry of state.visibleEntries) {
+          const n = entry.slot + 1;
+          const title = entry.current
+            ? t("dc.slotMenu.slotCurrent", { n, event: slotEventLabel(ev) })
+            : entry.occupant
+              ? t("dc.slotMenu.slotOccupied", {
+                  n,
+                  event: slotEventLabel(entry.occupant),
+                })
+              : t("dc.slotMenu.slotEmpty", { n });
+          menu.addItem((item) => {
+            item
+              .setTitle(title)
+              .setIcon(entry.current ? "check" : entry.occupant ? "repeat" : "calendar-plus")
+              .setDisabled(entry.current)
+              .onClick(() => this.chooseSlot(ev, entry, state));
+          });
+        }
+        if (state.hiddenEntries.length) {
+          menu.addSeparator();
+          for (const entry of state.hiddenEntries) {
+            const n = entry.slot + 1;
+            const title = entry.occupant
+              ? entry.current
+                ? t("dc.slotMenu.hiddenCurrent", {
+                    n,
+                    event: slotEventLabel(entry.occupant),
+                  })
+                : t("dc.slotMenu.slotHidden", {
+                    n,
+                    event: slotEventLabel(entry.occupant),
+                  })
+              : t("dc.slotMenu.slotHiddenEmpty", { n });
+            menu.addItem((item) => {
+              item.setTitle(title).setIcon("eye-off").setDisabled(true);
+            });
+          }
+        }
+        menu.addSeparator();
+        menu.addItem((item) => {
+          item
+            .setTitle(t("dc.action.removeSlot"))
+            .setIcon("minus-circle")
+            .setDisabled(state.currentSlot < 0)
+            .onClick(() => {
+              launch(() =>
+                this.plugin.writeOptions((old) => ({
+                  dayCounters: clearEventFromSlots(old.dayCounters, ev.id),
+                })),
+              );
+            });
+        });
+      },
+      { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) },
+    );
+  }
+
+  private chooseSlot(ev: CounterEvent, entry: ISlotMenuEntry, state: ISlotMenuState): void {
+    if (entry.current) return;
+    if (!entry.occupant) {
+      launch(() => this.assignEventToSlot(ev, entry.slot, "assign", state.currentSlot));
+      return;
+    }
+    const occupant = entry.occupant;
+    const canSwap = state.currentSlot >= 0 && state.currentSlot !== entry.slot;
+    this.plugin.show(
+      new SlotConflictModal(this.plugin.app, {
+        slotNumber: entry.slot + 1,
+        incomingLabel: slotEventLabel(ev),
+        occupantLabel: slotEventLabel(occupant),
+        canSwap,
+        onReplace: () =>
+          this.assignEventToSlot(ev, entry.slot, "replace", state.currentSlot),
+        onSwap: canSwap
+          ? () => this.assignEventToSlot(ev, entry.slot, "swap", state.currentSlot)
+          : undefined,
+      }),
+    );
+  }
+
+  private async assignEventToSlot(
+    ev: CounterEvent,
+    slot: number,
+    action: "assign" | "replace" | "swap",
+    currentSlot: number,
+  ): Promise<void> {
+    await this.plugin.writeOptions((old) => ({
+      dayCounters: applySlotAssignment(
+        old.dayCounters,
+        ev.id,
+        slot,
+        action,
+        currentSlot,
+      ),
+    }));
   }
 
   private confirmDelete(ev: CounterEvent): void {
@@ -416,4 +543,10 @@ export default class DayCountersView extends ItemView {
       }),
     );
   }
+}
+
+function noteBasename(path: string): string {
+  const clean = (path || "").replace(/\\/g, "/");
+  const base = clean.split("/").pop() || clean;
+  return base.replace(/\.md$/i, "");
 }

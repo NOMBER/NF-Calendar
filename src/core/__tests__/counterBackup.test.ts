@@ -7,6 +7,7 @@ import {
   counterBlockHash,
   dailyWikiLink,
   extractCounterBackup,
+  formatCounterNoteWikiLink,
   newCounterBackupFileContent,
   previewCounterRestore,
   renderCounterBackupBlock,
@@ -103,6 +104,39 @@ describe("snapshot round-trip and safe rendering", () => {
     expect(extracted.countdownCount).toBe(1);
     expect(extracted.countupCount).toBe(1);
     expect(extracted.archivedCount).toBe(0);
+  });
+
+  it("renders short unique wikilinks and unambiguous path+alias links from a resolver", () => {
+    expect(formatCounterNoteWikiLink("Notes/Unique.md")).toBe("[[Notes/Unique]]");
+    expect(
+      formatCounterNoteWikiLink("Notes/Unique.md", () => ({ target: "Unique" })),
+    ).toBe("[[Unique]]");
+    expect(
+      formatCounterNoteWikiLink("Notes/Sub/Alpha.md", () => ({
+        target: "Notes/Sub/Alpha",
+        alias: "Alpha",
+      })),
+    ).toBe("[[Notes/Sub/Alpha|Alpha]]");
+    expect(formatCounterNoteWikiLink("Notes/Unique.md", () => null)).toBe(
+      "[[Notes/Unique]]",
+    );
+
+    const settings = settingsWith();
+    const snap = buildCounterSnapshot(settings);
+    const block = renderCounterBackupBlock(snap, {
+      lang: "en",
+      resolveDaily,
+      resolveNoteLink: (path) =>
+        path === "Projects/Мой проект.md"
+          ? { target: "Projects/Мой проект", alias: "Мой проект" }
+          : null,
+    });
+    expect(block).toContain("[[Projects/Мой проект|Мой проект]]");
+    // Machine-readable snapshot keeps the full notePath for exact restore.
+    expect(block).toContain('"notePath":"Projects/Мой проект.md"');
+    expect(extractCounterBackup(block).snapshot?.events[0].notePath).toBe(
+      "Projects/Мой проект.md",
+    );
   });
 
   it("is deterministic (no timestamps) and includes archived events with full data", () => {
@@ -412,6 +446,92 @@ describe("restore preview and strategies", () => {
       expect(checked.snapshot.slots).toEqual(["s1", "s2", "s3", null, null]);
       expect(checked.snapshot.slotCount).toBe(3);
     }
+  });
+
+  it("restores a five-slot snapshot, stores preRestore and Undo brings back the previous five slots", () => {
+    const previousEvents = Array.from({ length: 5 }, (_, i) =>
+      countdown({
+        id: `cur${i + 1}`,
+        title: `Current ${i + 1}`,
+        repeat: i === 0 ? "yearly" : "none",
+        order: i,
+      }),
+    );
+    const previous = sanitizeDayCounters({
+      events: previousEvents,
+      slotCount: 5,
+      slots: ["cur1", "cur2", "cur3", "cur4", "cur5"],
+      widgetPlacement: "above",
+    });
+    const backupEvents = [
+      countdown({
+        id: "b1",
+        title: "Repeating",
+        date: "2020-05-10",
+        repeat: "yearly",
+        order: 0,
+      }),
+      countdown({
+        id: "b2",
+        title: "Archived",
+        date: "2020-01-01",
+        archived: true,
+        order: 1,
+      }),
+      countup({ id: "b3", title: "Countup", date: "2024-01-01", order: 2 }),
+      countdown({ id: "b4", title: "Fourth", date: "2027-01-01", order: 3 }),
+      countdown({ id: "b5", title: "Fifth", date: "2027-02-01", order: 4 }),
+    ];
+    const backup = buildCounterSnapshot(
+      sanitizeDayCounters({
+        events: backupEvents,
+        slotCount: 5,
+        slots: ["b1", null, "b3", "b4", "b5"],
+        widgetPlacement: "below",
+        align: "center",
+        style: "minimal",
+      }),
+    );
+    const restored = applyCounterRestore(previous, backup, "replace", "2026-12-29");
+    expect(restored.settings.slotCount).toBe(5);
+    expect(restored.settings.slots).toEqual(["b1", null, "b3", "b4", "b5"]);
+    expect(restored.settings.events.map((e) => e.id)).toEqual([
+      "b1",
+      "b2",
+      "b3",
+      "b4",
+      "b5",
+    ]);
+    expect(restored.settings.events.find((e) => e.id === "b1")).toMatchObject({
+      repeat: "yearly",
+    });
+    expect(restored.settings.events.find((e) => e.id === "b2")?.archived).toBe(true);
+    expect(restored.settings.preRestore?.slots).toEqual([
+      "cur1",
+      "cur2",
+      "cur3",
+      "cur4",
+      "cur5",
+    ]);
+
+    // Undo (same core operation used by main.undoLastCounterRestore).
+    const undone = applyCounterRestore(
+      restored.settings,
+      restored.settings.preRestore!,
+      "replace",
+      "2026-12-29",
+    );
+    expect(undone.settings.events.map((e) => e.id)).toEqual([
+      "cur1",
+      "cur2",
+      "cur3",
+      "cur4",
+      "cur5",
+    ]);
+    expect(undone.settings.slots).toEqual(["cur1", "cur2", "cur3", "cur4", "cur5"]);
+    expect(undone.settings.events.find((e) => e.id === "cur1")).toMatchObject({
+      repeat: "yearly",
+    });
   });
 
   it("restore into empty settings does not create unsupported slot references", () => {

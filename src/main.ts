@@ -1274,7 +1274,12 @@ export default class CalendarPlugin extends Plugin {
     }
     if (this.mirrorBusy) return;
     try {
-      const res = await checkCounterMirrorStatus(this.app, this.options, dc);
+      const res = await checkCounterMirrorStatus(
+        this.app,
+        this.options,
+        dc,
+        getLanguage(),
+      );
       counterBackupStatus.set(res);
     } catch (err) {
       counterBackupStatus.set({

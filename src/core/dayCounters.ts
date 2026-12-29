@@ -638,6 +638,29 @@ export function formatWidgetCounterValue(
     : formatCompactSignedDays(r, lang);
 }
 
+/**
+ * Manager card main value: adds explicit direction signs to active day values
+ * (countdown −3 d, countup +992 d) while preserving zero/today, future
+ * countups, archived events, repeats and expanded calendar/time formats.
+ */
+export function formatCounterCardValue(
+  r: IResolvedCounter,
+  format: CounterDisplayFormat,
+  globalTime: CounterTimeFormat,
+  lang: CounterLang,
+): string {
+  const effective = format === "inherit" ? globalTime : format;
+  if (effective === "expanded") return formatCounterExpanded(r, lang);
+  if (r.status === "archived") return formatCounterCompact(r, lang);
+  if (r.direction === "countdown") {
+    if (r.status === "today" || r.days === 0) return formatCounterCompact(r, lang);
+    return `−${formatDaysCompact(r.days, lang)}`;
+  }
+  if (r.status === "notStarted") return formatCounterCompact(r, lang);
+  if (r.days === 0) return formatDaysCompact(0, lang);
+  return `+${formatDaysCompact(r.days, lang)}`;
+}
+
 /** Manager details: total days, full weeks + days, calendar years/months/days. */
 export function formatCounterDetails(r: IResolvedCounter, lang: CounterLang): {
   days: string;

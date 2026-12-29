@@ -222,6 +222,37 @@ function escapeWikiTarget(path: string): string {
     .replace(/[\r\n]/g, "");
 }
 
+function escapeWikiAlias(text: string): string {
+  return text.replace(/[|[\r\n]/g, " ").trim();
+}
+
+export interface ICounterNoteLinkTarget {
+  /** Wikilink target without .md (basename for unique names, path when ambiguous). */
+  target: string;
+  /** Optional display alias for unambiguous path links. */
+  alias?: string | null;
+}
+
+/**
+ * Resolve how a linked note should be rendered in the human-readable backup
+ * block. The Obsidian-aware IO layer supplies the resolver; pure callers get
+ * the safe full-path fallback.
+ */
+export type CounterNoteLinkResolver = (notePath: string) => ICounterNoteLinkTarget | null;
+
+export function formatCounterNoteWikiLink(
+  path: string,
+  resolveNoteLink?: CounterNoteLinkResolver,
+): string {
+  const resolved = resolveNoteLink ? resolveNoteLink(path) : null;
+  if (resolved && resolved.target.trim()) {
+    const target = escapeWikiTarget(resolved.target.trim());
+    const alias = resolved.alias ? escapeWikiAlias(resolved.alias) : "";
+    return alias ? `[[${target}|${alias}]]` : `[[${target}]]`;
+  }
+  return `[[${escapeWikiTarget(path)}]]`;
+}
+
 export function dailyWikiLink(info: IDailyLinkInfo | null, dateIso: string, lang: CounterLang): string {
   if (info?.path) {
     return `[[${escapeWikiTarget(info.path)}|${dateIso}]]`;
@@ -229,14 +260,15 @@ export function dailyWikiLink(info: IDailyLinkInfo | null, dateIso: string, lang
   return lang === "ru" ? `${dateIso} (⚠️ путь ежедневника небезопасен)` : `${dateIso} (⚠️ daily note path is unsafe)`;
 }
 
-function noteWikiLink(path: string): string {
-  return `[[${escapeWikiTarget(path)}]]`;
+function noteWikiLink(path: string, resolveNoteLink?: CounterNoteLinkResolver): string {
+  return formatCounterNoteWikiLink(path, resolveNoteLink);
 }
 
 function eventHumanLine(
   ev: CounterEvent,
   lang: CounterLang,
   resolveDaily: (iso: string) => IDailyLinkInfo | null,
+  resolveNoteLink: CounterNoteLinkResolver | undefined,
   slotNumber?: number,
 ): string {
   const parts: string[] = [];
@@ -255,7 +287,7 @@ function eventHumanLine(
     }
   }
   if (ev.notePath) {
-    parts.push(noteWikiLink(ev.notePath));
+    parts.push(noteWikiLink(ev.notePath, resolveNoteLink));
   }
   if (ev.archived) {
     parts.push(lang === "ru" ? "архив" : "archived");
@@ -288,6 +320,8 @@ export function renderCounterBackupBlock(
   opts: {
     lang: CounterLang;
     resolveDaily: (iso: string) => IDailyLinkInfo | null;
+    /** Optional Obsidian-resolver-backed short wikilink formatter. */
+    resolveNoteLink?: CounterNoteLinkResolver;
   },
 ): string {
   const lang = opts.lang;
@@ -307,7 +341,15 @@ export function renderCounterBackupBlock(
   lines.push(`## ${backupSectionTitle("countdown", lang)}`);
   if (countdowns.length) {
     for (const ev of countdowns) {
-      lines.push(eventHumanLine(ev, lang, opts.resolveDaily, slotNumbers.get(ev.id)));
+      lines.push(
+        eventHumanLine(
+          ev,
+          lang,
+          opts.resolveDaily,
+          opts.resolveNoteLink,
+          slotNumbers.get(ev.id),
+        ),
+      );
     }
   } else {
     lines.push(lang === "ru" ? "_Нет событий._" : "_No events._");
@@ -316,7 +358,15 @@ export function renderCounterBackupBlock(
   lines.push(`## ${backupSectionTitle("countup", lang)}`);
   if (countups.length) {
     for (const ev of countups) {
-      lines.push(eventHumanLine(ev, lang, opts.resolveDaily, slotNumbers.get(ev.id)));
+      lines.push(
+        eventHumanLine(
+          ev,
+          lang,
+          opts.resolveDaily,
+          opts.resolveNoteLink,
+          slotNumbers.get(ev.id),
+        ),
+      );
     }
   } else {
     lines.push(lang === "ru" ? "_Нет событий._" : "_No events._");
@@ -324,7 +374,11 @@ export function renderCounterBackupBlock(
   lines.push("");
   lines.push(`## ${backupSectionTitle("archive", lang)}`);
   if (archived.length) {
-    for (const ev of archived) lines.push(eventHumanLine(ev, lang, opts.resolveDaily));
+    for (const ev of archived) {
+      lines.push(
+        eventHumanLine(ev, lang, opts.resolveDaily, opts.resolveNoteLink),
+      );
+    }
   } else {
     lines.push(lang === "ru" ? "_Нет событий._" : "_No events._");
   }

@@ -120,9 +120,37 @@ describe("Day Counters widget settings model", () => {
       /\.cwt-dc-compact\.is-style-cards\s+\.cwt-dc-compact-item,[\s\S]*?\{([\s\S]*?)\}/.exec(
         css,
       )?.[1] ?? "";
-    expect(cards).toContain("flex-direction: column");
+    expect(cards).toContain("display: inline-grid");
+    expect(cards).toContain("grid-template-columns");
     expect(cards).toContain("background-color: var(--background-primary)");
-    expect(cards).toContain("box-shadow: var(--shadow-s)");
+    expect(cards).toContain("border: 1px solid var(--background-modifier-border)");
+    expect(cards).toContain("box-shadow: none");
+    expect(cards).not.toContain("--shadow-s");
+    const cardsHover =
+      /\.cwt-dc-compact\.is-style-cards\s+\.cwt-dc-compact-item:hover,[\s\S]*?\{([\s\S]*?)\}/.exec(
+        css,
+      )?.[1] ?? "";
+    expect(cardsHover).toContain("box-shadow: none");
+    expect(cardsHover).not.toContain("--shadow-s");
+    // Cards/compact rows are baseline-aligned, theme-driven and have no
+    // hard-coded light/dark colors; Minimal rows align to calendar padding.
+    const compactItem =
+      /\.cwt-dc-compact\s+\.cwt-dc-compact-item\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
+    expect(compactItem).toContain("align-items: baseline");
+    const cardValue =
+      /\.cwt-dc-compact\.is-style-cards\s+\.cwt-dc-compact-value\s*\{([\s\S]*?)\}/.exec(
+        css,
+      )?.[1] ?? "";
+    expect(cardValue).toContain("grid-column: 1 / -1");
+    expect(cardValue).toContain("text-align: left");
+    const dcRow = /\.cwt-dc-row\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
+    expect(dcRow).toContain("padding: 2px 8px 4px");
+    const mobileRow =
+      /\.cwt-view\s+\.container\.is-mobile\s*>\s*\.cwt-dc-row\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
+    expect(mobileRow).toContain("padding-left: 0");
+    expect(mobileRow).toContain("padding-right: 0");
+    expect(css).toContain(".cwt-dc-action.cwt-dc-action-danger svg");
+    expect(css).not.toContain(".cwt-dc-action.mod-warning");
 
     const emojiField =
       /\.cwt-dc-editor\s+\.cwt-dc-emoji-field\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";

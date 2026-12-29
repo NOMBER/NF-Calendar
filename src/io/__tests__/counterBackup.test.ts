@@ -80,6 +80,11 @@ class FakeVault {
     if (this.folders.has(path)) return new MockTFolder(path);
     return null;
   }
+  getMarkdownFiles(): TFile[] {
+    return Array.from(this.files.values())
+      .map((entry) => entry.file)
+      .filter((file) => /\.md$/i.test(file.path));
+  }
   async read(file: TFile): Promise<string> {
     const entry = this.files.get(file.path);
     if (!entry) throw new Error(`missing ${file.path}`);
@@ -108,8 +113,27 @@ class FakeVault {
 }
 
 function makeApp(vault = new FakeVault()): { app: App; vault: FakeVault } {
+  const metadataCache = {
+    getFirstLinkpathDest(linkpath: string, _sourcePath: string): TFile | null {
+      const clean = linkpath.replace(/\\/g, "/").replace(/\.md$/i, "");
+      const files = vault.getMarkdownFiles();
+      if (clean.includes("/")) {
+        return (
+          files.find(
+            (f) =>
+              f.path.replace(/\.md$/i, "").toLowerCase() === clean.toLowerCase() ||
+              f.path.toLowerCase() === clean.toLowerCase(),
+          ) ?? null
+        );
+      }
+      const matches = files.filter(
+        (f) => (f.basename || "").toLowerCase() === clean.toLowerCase(),
+      );
+      return matches[0] ?? null;
+    },
+  };
   return {
-    app: { vault } as unknown as App,
+    app: { vault, metadataCache } as unknown as App,
     vault,
   };
 }
@@ -394,5 +418,153 @@ describe("meta note sync (vault mock)", () => {
     });
     const b = buildMirrorBlock(app, settings, settings.dayCounters, lang);
     expect(a).toBe(b);
+  });
+
+  it("uses short unique wikilinks, unambiguous path+alias links on collisions and keeps full notePath", () => {
+    const { app, vault } = makeApp();
+    for (const path of [
+      "Notes/Unique.md",
+      "Notes/Alpha.md",
+      "Notes/Sub/Alpha.md",
+    ]) {
+      vault.files.set(path, { file: new MockTFile(path), content: "" });
+    }
+    const settings = makeSettings();
+    const dc = {
+      ...settings.dayCounters,
+      events: settings.dayCounters.events.map((e) =>
+        e.id === "c1"
+          ? { ...e, notePath: "Notes/Unique.md" }
+          : { ...e, notePath: "Notes/Sub/Alpha.md" },
+      ),
+    };
+    settings.dayCounters = dc;
+    const block = buildMirrorBlock(app, settings, dc, lang);
+    expect(block).toContain("[[Unique]]");
+    expect(block).toContain("[[Notes/Sub/Alpha|Alpha]]");
+    expect(block).not.toContain("[[Notes/Unique|Unique]]");
+    expect(block).toContain('"notePath":"Notes/Unique.md"');
+    expect(block).toContain('"notePath":"Notes/Sub/Alpha.md"');
+
+    // Missing linked note keeps the safe full-path fallback.
+    const missing = {
+      ...dc,
+      events: dc.events.map((e) =>
+        e.id === "c1" ? { ...e, notePath: "Notes/Missing.md" } : e,
+      ),
+    };
+    const missingBlock = buildMirrorBlock(app, settings, missing, lang);
+    expect(missingBlock).toContain("[[Notes/Missing]]");
+  });
+
+  it("does not flag Obsidian's own wikilink rewrite after rename as a backup conflict", async () => {
+    const { app, vault } = makeApp();
+    const linked = new MockTFile("Notes/Unique.md");
+    vault.files.set(linked.path, { file: linked, content: "unique" });
+    const settings = makeSettings();
+    const initialDc = {
+      ...settings.dayCounters,
+      events: settings.dayCounters.events.map((e) =>
+        e.id === "c1" ? { ...e, notePath: "Notes/Unique.md" } : e,
+      ),
+    };
+    settings.dayCounters = initialDc;
+    const first = await syncCounterMirror(app, settings, initialDc, {
+      mode: "auto",
+      lang,
+    });
+    expect(first.state).toBe("saved");
+    const path = "Meta/NF-Calendar Counters.md";
+    const entry = vault.files.get(path)!;
+    expect(entry.content).toContain("[[Unique]]");
+    const owned = {
+      ...initialDc,
+      mirrorHash: first.hash!,
+      mirrorSavedAt: first.at!,
+    };
+
+    // Simulate Obsidian updating the wikilink in the meta note after rename.
+    vault.files.delete("Notes/Unique.md");
+    const renamed = new MockTFile("Notes/Renamed.md");
+    vault.files.set(renamed.path, { file: renamed, content: "unique" });
+    entry.content = entry.content.replace("[[Unique]]", "[[Renamed]]");
+    const renamedDc = {
+      ...owned,
+      events: owned.events.map((e) =>
+        e.id === "c1" ? { ...e, notePath: "Notes/Renamed.md" } : e,
+      ),
+    };
+
+    const status = await checkCounterMirrorStatus(app, settings, renamedDc, lang);
+    expect(status.state).toBe("saved");
+    const synced = await syncCounterMirror(app, settings, renamedDc, {
+      mode: "auto",
+      lang,
+    });
+    expect(synced).toMatchObject({ state: "saved", wrote: true });
+    expect(entry.content).toContain("[[Renamed]]");
+    expect(entry.content).toContain('"notePath":"Notes/Renamed.md"');
+    expect(synced.hash).toBe(extractCounterBackup(entry.content).hash);
+  });
+
+  it("still treats text or snapshot edits (even self-consistent) as real conflicts", async () => {
+    const { app, vault } = makeApp();
+    const linked = new MockTFile("Notes/Unique.md");
+    vault.files.set(linked.path, { file: linked, content: "" });
+    const settings = makeSettings();
+    const dc = {
+      ...settings.dayCounters,
+      events: settings.dayCounters.events.map((e) =>
+        e.id === "c1" ? { ...e, notePath: "Notes/Unique.md" } : e,
+      ),
+    };
+    settings.dayCounters = dc;
+    const first = await syncCounterMirror(app, settings, dc, { mode: "auto", lang });
+    const owned = { ...dc, mirrorHash: first.hash!, mirrorSavedAt: first.at! };
+    const entry = vault.files.get("Meta/NF-Calendar Counters.md")!;
+    const original = entry.content;
+
+    // External edit only to the JSON snapshot (no rename happened).
+    entry.content = original.replace('"title":"Новый год 🎄"', '"title":"Edited only in JSON"');
+    expect(extractCounterBackup(entry.content).error).toBeNull();
+    expect((await checkCounterMirrorStatus(app, settings, owned, lang)).state).toBe("conflict");
+    expect(await syncCounterMirror(app, settings, owned, { mode: "auto", lang })).toMatchObject({
+      state: "conflict",
+      wrote: false,
+    });
+
+    // Consistent human + JSON edit is still not an Obsidian link rewrite.
+    entry.content = original
+      .replace('"title":"Новый год 🎄"', '"title":"Edited everywhere"')
+      .replace("**Новый год 🎄**", "**Edited everywhere**");
+    expect(await syncCounterMirror(app, settings, owned, { mode: "auto", lang })).toMatchObject({
+      state: "conflict",
+      wrote: false,
+    });
+    expect(entry.content).toContain("Edited everywhere");
+  });
+
+  it("still treats an external wikilink edit to another note as a real conflict", async () => {
+    const { app, vault } = makeApp();
+    const linked = new MockTFile("Notes/Unique.md");
+    const other = new MockTFile("Notes/Other.md");
+    vault.files.set(linked.path, { file: linked, content: "" });
+    vault.files.set(other.path, { file: other, content: "" });
+    const settings = makeSettings();
+    const dc = {
+      ...settings.dayCounters,
+      events: settings.dayCounters.events.map((e) =>
+        e.id === "c1" ? { ...e, notePath: "Notes/Unique.md" } : e,
+      ),
+    };
+    settings.dayCounters = dc;
+    const first = await syncCounterMirror(app, settings, dc, { mode: "auto", lang });
+    const owned = { ...dc, mirrorHash: first.hash!, mirrorSavedAt: first.at! };
+    const entry = vault.files.get("Meta/NF-Calendar Counters.md")!;
+    entry.content = entry.content.replace("[[Unique]]", "[[Other]]");
+    const res = await syncCounterMirror(app, settings, owned, { mode: "auto", lang });
+    expect(res).toMatchObject({ state: "conflict", wrote: false });
+    const status = await checkCounterMirrorStatus(app, settings, owned, lang);
+    expect(status.state).toBe("conflict");
   });
 });

@@ -44,6 +44,15 @@ describe("offline emoji catalog", () => {
     expect(searchEmojis("work").map((e) => e.emoji)).toContain("💼");
     expect(searchEmojis("россия").map((e) => e.emoji)).toContain("🇷🇺");
     expect(searchEmojis("fire heart").map((e) => e.emoji)).toContain("❤️‍🔥");
+    // 1.3.5: added local Unicode entries, including Ninja by RU and EN query.
+    expect(searchEmojis("ninja").map((e) => e.emoji)).toContain("🥷");
+    expect(searchEmojis("ниндзя").map((e) => e.emoji)).toContain("🥷");
+    expect(searchEmojis("Ниндзя").map((e) => e.emoji)).toContain("🥷");
+    expect(EMOJI_CATALOG.find((e) => e.emoji === "🥷")).toMatchObject({
+      category: "work",
+      nameEn: "ninja",
+      nameRu: "ниндзя",
+    });
     expect(searchEmojis("", "holidays").every((e) => e.category === "holidays")).toBe(true);
     expect(searchEmojis("елка", "holidays").map((e) => e.emoji)).toContain("🎄");
     expect(searchEmojis("елка", "holidays").every((e) => e.category === "holidays")).toBe(true);
@@ -318,5 +327,86 @@ describe("EmojiPicker DOM", () => {
     );
     expect(block).toContain("👨‍👩‍👧‍👦");
     expect(readEmojiInputValue(null, "fallback")).toBe("fallback");
+  });
+
+  it("first Escape closes only the picker, returns focus, survives key repeat and keeps editor data", () => {
+    const handler = (key: string, fn: (e: KeyboardEvent) => boolean | void) => ({ key, fn });
+    type Handler = ReturnType<typeof handler>;
+    class FakeScope {
+      keys: Handler[] = [];
+      register(
+        _mods: null,
+        key: string,
+        fn: (e: KeyboardEvent) => boolean | void,
+      ): Handler {
+        const h = handler(key, fn);
+        this.keys.push(h);
+        return h;
+      }
+      unregister(h: Handler): void {
+        const idx = this.keys.indexOf(h);
+        if (idx >= 0) this.keys.splice(idx, 1);
+      }
+      dispatchEscape(evt: KeyboardEvent): boolean {
+        for (const h of [...this.keys]) {
+          if (h.key !== "Escape") continue;
+          const result = h.fn(evt);
+          if (result === false) return true;
+        }
+        return false;
+      }
+    }
+
+    // Mimic an open Obsidian modal: its own Escape handler is registered
+    // first, then the picker temporarily prepends its handler to the scope.
+    const scope = new FakeScope();
+    let editorClosed = 0;
+    const modalEscape = scope.register(null, "Escape", () => {
+      editorClosed++;
+      return false;
+    });
+    const editorInput = document.createElement("input");
+    editorInput.value = "Unsaved draft title";
+    document.body.append(editorInput);
+    const onClose = jest.fn();
+
+    picker.open(anchor, { onSelect: jest.fn(), onClose, parentScope: scope });
+    expect(scope.keys[0]).not.toBe(modalEscape);
+    expect(scope.keys).toHaveLength(2);
+    expect(picker.isOpen()).toBe(true);
+
+    // First Escape: picker closes, focus returns to opener button, editor stays.
+    const first = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true });
+    expect(scope.dispatchEscape(first)).toBe(true);
+    expect(first.defaultPrevented).toBe(true);
+    expect(picker.isOpen()).toBe(false);
+    expect(document.querySelector(".cwt-dc-emoji-pop")).toBeNull();
+    expect(editorClosed).toBe(0);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(anchor);
+    expect(editorInput.value).toBe("Unsaved draft title");
+    // Suppression handler remains while the key is held; keyup releases it.
+    expect(scope.keys).toHaveLength(2);
+    const repeat = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true });
+    expect(scope.dispatchEscape(repeat)).toBe(true);
+    expect(repeat.defaultPrevented).toBe(true);
+    expect(editorClosed).toBe(0);
+    expect(scope.keys).toHaveLength(2);
+
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "Escape" }));
+    expect(scope.keys).toEqual([modalEscape]);
+
+    // The next distinct Escape closes the editor normally.
+    const second = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true });
+    expect(scope.dispatchEscape(second)).toBe(true);
+    expect(editorClosed).toBe(1);
+
+    // Closing the picker normally (outside click/selection) removes its
+    // temporary scope handler and does not leave suppression behind.
+    picker.open(anchor, { onSelect: jest.fn(), parentScope: scope });
+    expect(scope.keys).toHaveLength(2);
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(picker.isOpen()).toBe(false);
+    expect(scope.keys).toEqual([modalEscape]);
   });
 });

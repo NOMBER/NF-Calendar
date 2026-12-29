@@ -23,6 +23,7 @@ import {
   emptyCounterEvent,
   formatCalendarBreakdown,
   formatCompactSignedDays,
+  formatCounterCardValue,
   formatCounterCompact,
   formatCounterDetails,
   formatCounterExpanded,
@@ -702,6 +703,51 @@ describe("1.3.3: signed compact day values", () => {
     expect(formatCompactSignedDays(passedToCountup, "ru")).toBe("+3 д");
     expect(formatCompactSignedDays(cdFuture, "en")).not.toContain("-");
     expect(formatCompactSignedDays(upPast, "en")).not.toContain("+0");
+  });
+
+  it("formats manager card values with direction signs while preserving edge states", () => {
+    const today = "2026-05-10";
+    const due = resolveCounter(countdown({ date: "2026-05-13" }), today);
+    const dueZero = resolveCounter(countdown({ date: "2026-05-10" }), today);
+    const repeatToday = resolveCounter(
+      countdown({ date: "2020-05-10", repeat: "yearly" }),
+      today,
+    );
+    const repeatUpcoming = resolveCounter(
+      countdown({ date: "2025-05-13", repeat: "yearly" }),
+      today,
+    );
+    const up = resolveCounter(countup({ date: "2023-08-22" }), today);
+    const upZero = resolveCounter(countup({ date: "2026-05-10" }), today);
+    const upFuture = resolveCounter(countup({ date: "2026-05-15" }), today);
+    const archived = resolveCounter(
+      countdown({ date: "2020-01-01", afterReach: "archive" }),
+      today,
+    );
+    const passedToCountup = resolveCounter(
+      countdown({ date: "2026-05-07", afterReach: "countup" }),
+      today,
+    );
+    expect(formatCounterCardValue(due, "inherit", "days", "en")).toBe("−3 d");
+    expect(formatCounterCardValue(due, "inherit", "days", "ru")).toBe("−3 д.");
+    expect(formatCounterCardValue(up, "inherit", "days", "en")).toBe("+992 d");
+    expect(formatCounterCardValue(up, "inherit", "days", "ru")).toBe("+992 д.");
+    expect(formatCounterCardValue(passedToCountup, "inherit", "days", "en")).toBe("+3 d");
+    expect(formatCounterCardValue(repeatUpcoming, "inherit", "days", "en")).toMatch(/^−\d+ d$/);
+    // Zero/today/future countup/archived never get a bogus −0/+0 or sign.
+    expect(formatCounterCardValue(dueZero, "inherit", "days", "en")).toBe("Today");
+    expect(formatCounterCardValue(repeatToday, "inherit", "days", "en")).toBe("Today");
+    expect(formatCounterCardValue(upZero, "inherit", "days", "en")).toBe("0 d");
+    expect(formatCounterCardValue(upZero, "inherit", "days", "ru")).toBe("0 д.");
+    expect(formatCounterCardValue(upFuture, "inherit", "days", "en")).toBe("in 5 d");
+    expect(formatCounterCardValue(upFuture, "inherit", "days", "ru")).toBe("через 5 д.");
+    expect(formatCounterCardValue(archived, "inherit", "days", "en")).toBe("Archived");
+    expect(formatCounterCardValue(archived, "inherit", "days", "ru")).toBe("В архиве");
+    // Expanded time formats and per-event overrides remain intact.
+    expect(formatCounterCardValue(due, "inherit", "expanded", "en")).toContain("2026-05-13");
+    expect(formatCounterCardValue(up, "inherit", "expanded", "en")).toMatch(/year|month/);
+    expect(formatCounterCardValue(due, "days", "expanded", "en")).toBe("−3 d");
+    expect(formatCounterCardValue(up, "expanded", "days", "en")).toMatch(/year|month/);
   });
 
   it("keeps large intervals intact (no abbreviation or rounding)", () => {

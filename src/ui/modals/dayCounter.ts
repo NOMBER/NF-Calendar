@@ -172,6 +172,7 @@ export class DayCounterModal extends Modal {
       e.stopPropagation();
       syncEmoji();
       this.emojiPicker.toggle(emojiBtn, {
+        parentScope: this.scope,
         onSelect: (emoji) => {
           emojiInput.value = emoji;
           this.draft.emoji = sanitizeCounterEmoji(emoji);

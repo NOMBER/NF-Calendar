@@ -30,6 +30,21 @@ const CATEGORY_GLYPH: Record<EmojiCategoryFilter, string> = {
 export interface IEmojiPickerOpenOptions {
   onSelect: (emoji: string) => void;
   onClose?: () => void;
+  /**
+   * Optional Obsidian Modal scope (structural, no runtime Obsidian import).
+   * Temporarily takes over Escape so the first press closes only the picker.
+   */
+  parentScope?: unknown;
+}
+
+interface IModalScopeLike {
+  register(
+    modifiers: null,
+    key: string,
+    func: (evt: KeyboardEvent) => boolean | void,
+  ): unknown;
+  unregister(handler: unknown): void;
+  keys?: unknown[];
 }
 
 export function readEmojiInputValue(input: Pick<HTMLInputElement, "value"> | null, fallback = ""): string {
@@ -51,6 +66,12 @@ export class EmojiPicker {
   private scrollHandler: ((e: Event) => void) | null = null;
   private resizeHandler: (() => void) | null = null;
   private focusTimer: number | null = null;
+  private parentScope: IModalScopeLike | null = null;
+  private parentEscapeHandler: unknown = null;
+  private suppressScope: IModalScopeLike | null = null;
+  private suppressHandler: unknown = null;
+  private suppressKeyUp: ((e: KeyboardEvent) => void) | null = null;
+  private suppressWindow: Window | null = null;
 
   isOpen(): boolean {
     return this.pop !== null;
@@ -71,6 +92,9 @@ export class EmojiPicker {
     this.onClose = opts.onClose ?? null;
     this.query = "";
     this.category = "smileys";
+    this.parentScope = this.asModalScope(opts.parentScope);
+    this.installParentEscape();
+    this.releaseEscapeSuppression();
 
     const doc = anchor.ownerDocument;
     const pop = doc.createElement("div");
@@ -182,7 +206,8 @@ export class EmojiPicker {
     this.keyHandler = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        this.close();
+        e.stopPropagation();
+        this.closeFromEscape();
       }
     };
     this.scrollHandler = (e: Event) => {
@@ -204,6 +229,8 @@ export class EmojiPicker {
       this.focusTimer = null;
     }
     const doc = this.anchor?.ownerDocument ?? this.pop.ownerDocument;
+    this.removeParentEscape();
+    this.releaseEscapeSuppression();
     if (this.outsideHandler) doc.removeEventListener("pointerdown", this.outsideHandler, true);
     if (this.keyHandler) doc.removeEventListener("keydown", this.keyHandler, true);
     if (this.scrollHandler) doc.defaultView?.removeEventListener("scroll", this.scrollHandler, true);
@@ -222,6 +249,115 @@ export class EmojiPicker {
     this.onSelect = null;
     this.onClose = null;
     notifyClose?.();
+  }
+
+  private asModalScope(value: unknown): IModalScopeLike | null {
+    if (!value || typeof value !== "object") return null;
+    const s = value as Partial<IModalScopeLike>;
+    if (typeof s.register !== "function" || typeof s.unregister !== "function") return null;
+    return s as IModalScopeLike;
+  }
+
+  /** Put a scope handler before Obsidian's own modal Escape handler. */
+  private registerScopeEscape(
+    scope: IModalScopeLike,
+    handler: (evt: KeyboardEvent) => boolean,
+  ): unknown {
+    const registered = scope.register(null, "Escape", handler);
+    const keys = scope.keys;
+    if (Array.isArray(keys)) {
+      const idx = keys.indexOf(registered);
+      if (idx > 0) {
+        keys.splice(idx, 1);
+        keys.unshift(registered);
+      }
+    }
+    return registered;
+  }
+
+  private installParentEscape(): void {
+    const scope = this.parentScope;
+    if (!scope) return;
+    this.parentEscapeHandler = this.registerScopeEscape(scope, (evt) => {
+      if (!this.pop) return false;
+      evt.preventDefault();
+      this.closeFromEscape();
+      return false;
+    });
+  }
+
+  private removeParentEscape(): void {
+    const scope = this.parentScope;
+    const handler = this.parentEscapeHandler;
+    this.parentScope = null;
+    this.parentEscapeHandler = null;
+    if (scope && handler !== null) {
+      try {
+        scope.unregister(handler);
+      } catch {
+        /* scope already disposed */
+      }
+    }
+  }
+
+  /**
+   * Escape closes only the picker. While Escape stays held down, key-repeat
+   * events are swallowed on the modal scope until keyup so the parent editor
+   * does not close unexpectedly; the next distinct press closes the editor.
+   */
+  private suppressParentEscapeUntilKeyUp(
+    scope: IModalScopeLike | null,
+    opener: HTMLElement | null,
+  ): void {
+    if (!scope || this.suppressHandler !== null) return;
+    try {
+      this.suppressScope = scope;
+      this.suppressHandler = this.registerScopeEscape(scope, (evt) => {
+        evt.preventDefault();
+        return false;
+      });
+      const win = opener?.ownerDocument?.defaultView ?? window;
+      this.suppressWindow = win;
+      this.suppressKeyUp = (evt: KeyboardEvent) => {
+        if (evt.key === "Escape") this.releaseEscapeSuppression();
+      };
+      win.addEventListener("keyup", this.suppressKeyUp, true);
+      win.addEventListener("blur", this.releaseEscapeSuppression, { once: true });
+    } catch {
+      this.suppressScope = null;
+      this.suppressHandler = null;
+      this.suppressWindow = null;
+    }
+  }
+
+  private releaseEscapeSuppression = (): void => {
+    const scope = this.suppressScope;
+    const handler = this.suppressHandler;
+    const keyUp = this.suppressKeyUp;
+    const win = this.suppressWindow;
+    this.suppressScope = null;
+    this.suppressHandler = null;
+    this.suppressKeyUp = null;
+    this.suppressWindow = null;
+    if (scope && handler !== null) {
+      try {
+        scope.unregister(handler);
+      } catch {
+        /* scope already disposed */
+      }
+    }
+    if (win) {
+      if (keyUp) win.removeEventListener("keyup", keyUp, true);
+      win.removeEventListener("blur", this.releaseEscapeSuppression);
+    }
+  };
+
+  private closeFromEscape(): void {
+    const opener = this.anchor;
+    const scope = this.parentScope;
+    this.close();
+    this.suppressParentEscapeUntilKeyUp(scope, opener);
+    if (opener && opener.isConnected) opener.focus();
   }
 
   private resolveHost(anchor: HTMLElement): HTMLElement {
