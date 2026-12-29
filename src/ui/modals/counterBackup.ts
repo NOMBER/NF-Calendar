@@ -1,4 +1,4 @@
-import { Modal, Notice, Setting, TFile, TFolder } from "obsidian";
+import { Modal, Notice, TFile } from "obsidian";
 import type { App } from "obsidian";
 
 import { t } from "src/core/i18n";
@@ -9,6 +9,7 @@ import type {
   RestoreStrategy,
 } from "src/core/counterBackup";
 import { validateMirrorPath } from "src/io/counterBackup";
+import { FolderSuggest } from "src/ui/folderSuggest";
 import { ConfirmationModal } from "src/ui/modals/confirm";
 import { MODAL_HANDOFF_MS } from "src/ui/modals/modalHandoff";
 import { launch } from "src/ui/launch";
@@ -21,65 +22,19 @@ function splitPath(path: string): { folder: string; name: string } {
   return { folder: clean.slice(0, i), name: clean.slice(i + 1) };
 }
 
-interface IFolderOption {
-  path: string;
-  label: string;
-  depth: number;
-}
-
-function collectVaultFolders(app: App): IFolderOption[] {
-  const paths = new Set<string>();
-  const addPath = (p: string) => {
-    const clean = (p || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-    if (!clean || clean === ".") return;
-    const parts = clean.split("/");
-    for (let i = 1; i <= parts.length; i++) paths.add(parts.slice(0, i).join("/"));
-  };
-  try {
-    const all = typeof app.vault.getAllLoadedFiles === "function" ? app.vault.getAllLoadedFiles() : [];
-    for (const f of all) {
-      if (f instanceof TFolder && f.path && f.path !== "/") addPath(f.path);
-    }
-    const root = typeof app.vault.getRoot === "function" ? app.vault.getRoot() : null;
-    if (root && Array.isArray((root as unknown as { children?: unknown[] }).children)) {
-      const walk = (folder: unknown) => {
-        const children = (folder as { children?: unknown[] }).children || [];
-        for (const child of children) {
-          if (child instanceof TFolder && child.path && child.path !== "/") {
-            addPath(child.path);
-            walk(child);
-          }
-        }
-      };
-      walk(root);
-    }
-  } catch {
-    /* folders are optional; manual path still works */
-  }
-  const sorted = Array.from(paths).sort((a, b) => a.localeCompare(b));
-  return [
-    { path: "", label: "", depth: 0 },
-    ...sorted.map((path) => {
-      const parts = path.split("/");
-      return { path, label: parts[parts.length - 1] || path, depth: parts.length - 1 };
-    }),
-  ];
-}
-
 /**
- * Choose a meta note location. Primary flow: pick a vault folder (tree,
- * search, or manual path), enter the Markdown file name, preview the full
- * path and apply. Choosing an existing Markdown note is a separate optional
+ * Choose a meta note location. Primary flow: type a vault folder with compact
+ * suggestions (only matching full paths, no vault tree rendered), or keep a
+ * manual/new folder path; enter the Markdown file name, preview the full path
+ * and apply. Choosing an existing Markdown note is a separate optional
  * section; no file is created here and existing notes are never overwritten.
  */
 export class CounterBackupPathModal extends Modal {
   private folder: string;
   private name: string;
-  private folders: IFolderOption[] = [];
-  private folderTreeEl: HTMLElement | null = null;
-  private folderQuery = "";
   private manualFolderInput: HTMLInputElement | null = null;
   private nameInput: HTMLInputElement | null = null;
+  private folderSuggest: FolderSuggest | null = null;
   private existingListEl: HTMLElement | null = null;
   private existingQuery = "";
   private previewEl!: HTMLElement;
@@ -103,61 +58,82 @@ export class CounterBackupPathModal extends Modal {
     contentEl.empty();
     contentEl.addClass("cwt-dc-mirror-path-modal");
     this.titleEl.setText(t("dc.mirror.chooseTitle"));
-    this.folders = collectVaultFolders(this.app);
 
     contentEl.createDiv({
       cls: "cwt-dc-mirror-section-title",
       text: t("dc.mirror.createSection"),
     });
 
-    const folderBlock = contentEl.createDiv({ cls: "cwt-dc-folder-picker" });
-    const search = folderBlock.createEl("input", {
-      cls: "cwt-dc-folder-search",
+    const folderField = contentEl.createDiv({ cls: "cwt-dc-mirror-field" });
+    folderField.createDiv({
+      cls: "cwt-dc-field-label",
+      text: t("dc.mirror.folderManual"),
+    });
+    folderField.createDiv({
+      cls: "cwt-dc-field-desc",
+      text: t("dc.mirror.folderManualDesc"),
+    });
+    const folderInput = folderField.createEl("input", {
+      cls: "cwt-dc-folder-input",
       attr: {
-        type: "search",
-        placeholder: t("dc.mirror.folderSearch"),
-        "aria-label": t("dc.mirror.folderSearch"),
+        type: "text",
+        placeholder: t("dc.mirror.folderSuggestPlaceholder"),
+        "aria-label": t("dc.mirror.folderManual"),
+        autocomplete: "off",
+        spellcheck: "false",
       },
     });
-    search.addEventListener("input", () => {
-      this.folderQuery = search.value;
-      this.renderFolderTree();
+    folderInput.value = this.folder;
+    this.manualFolderInput = folderInput;
+    folderInput.addEventListener("input", () => {
+      this.folder = folderInput.value.trim();
+      this.updatePreview();
     });
-    this.folderTreeEl = folderBlock.createDiv({
-      cls: "cwt-dc-folder-tree",
-      attr: { role: "listbox", "aria-label": t("dc.mirror.folderTree") },
+    this.folderSuggest = new FolderSuggest(this.app, folderInput);
+    const folderActions = folderField.createDiv({ cls: "cwt-dc-folder-actions" });
+    const rootBtn = folderActions.createEl("button", {
+      cls: "cwt-dc-root-btn",
+      text: t("dc.mirror.vaultRoot"),
+      attr: {
+        type: "button",
+        title: t("dc.mirror.folderRootPick"),
+        "aria-label": t("dc.mirror.folderRootPick"),
+      },
     });
-    this.renderFolderTree();
+    rootBtn.addEventListener("click", () => {
+      this.folder = "";
+      folderInput.value = "";
+      this.folderSuggest?.close();
+      this.updatePreview();
+      folderInput.focus();
+    });
 
-    const folderSetting = new Setting(contentEl)
-      .setName(t("dc.mirror.folderManual"))
-      .setDesc(t("dc.mirror.folderManualDesc"));
-    folderSetting.addText((text) => {
-      this.manualFolderInput = text.inputEl;
-      text.setPlaceholder("Meta");
-      text.setValue(this.folder);
-      text.onChange((v) => {
-        this.folder = v.trim();
-        this.syncFolderSelection();
-        this.updatePreview();
-      });
+    const nameField = contentEl.createDiv({ cls: "cwt-dc-mirror-field" });
+    nameField.createDiv({
+      cls: "cwt-dc-field-label",
+      text: t("dc.mirror.name"),
     });
-
-    const nameSetting = new Setting(contentEl).setName(t("dc.mirror.name"));
-    nameSetting.addText((text) => {
-      this.nameInput = text.inputEl;
-      text.setPlaceholder("NF-Calendar Counters.md");
-      text.setValue(this.name);
-      text.onChange((v) => {
-        this.name = v.trim();
-        this.updatePreview();
-      });
+    const nameInput = nameField.createEl("input", {
+      cls: "cwt-dc-name-input",
+      attr: {
+        type: "text",
+        placeholder: "NF-Calendar Counters.md",
+        "aria-label": t("dc.mirror.name"),
+        autocomplete: "off",
+        spellcheck: "false",
+      },
+    });
+    nameInput.value = this.name;
+    this.nameInput = nameInput;
+    nameInput.addEventListener("input", () => {
+      this.name = nameInput.value.trim();
+      this.updatePreview();
     });
 
     const existing = contentEl.createEl("details", { cls: "cwt-dc-existing-notes" });
     existing.createEl("summary", { text: t("dc.mirror.existingToggle") });
     const existingSearch = existing.createEl("input", {
-      cls: "cwt-dc-folder-search",
+      cls: "cwt-dc-existing-search",
       attr: {
         type: "search",
         placeholder: t("dc.mirror.existingSearch"),
@@ -199,54 +175,6 @@ export class CounterBackupPathModal extends Modal {
     });
   }
 
-  private renderFolderTree(): void {
-    const tree = this.folderTreeEl;
-    if (!tree) return;
-    tree.empty();
-    const q = this.folderQuery.trim().toLowerCase();
-    const options = this.folders.filter((f) => {
-      if (!q) return true;
-      if (!f.path) return t("dc.mirror.vaultRoot").toLowerCase().includes(q);
-      return f.path.toLowerCase().includes(q);
-    });
-    if (!options.length) {
-      tree.createDiv({ cls: "cwt-dc-folder-empty", text: t("dc.mirror.folderEmpty") });
-      return;
-    }
-    for (const option of options) {
-      const label = option.path ? option.label : t("dc.mirror.vaultRoot");
-      const row = tree.createEl("button", {
-        cls: "cwt-dc-folder-item",
-        text: label,
-        attr: {
-          type: "button",
-          role: "option",
-          "data-path": option.path,
-          title: option.path || "/",
-          "aria-selected": String(this.folder === option.path),
-        },
-      });
-      row.style.setProperty("--cwt-dc-folder-depth", String(option.depth));
-      row.toggleClass("is-selected", this.folder === option.path);
-      row.addEventListener("click", () => {
-        this.folder = option.path;
-        if (this.manualFolderInput) this.manualFolderInput.value = option.path;
-        this.syncFolderSelection();
-        this.updatePreview();
-      });
-    }
-  }
-
-  private syncFolderSelection(): void {
-    const tree = this.folderTreeEl;
-    if (!tree) return;
-    tree.querySelectorAll<HTMLElement>(".cwt-dc-folder-item").forEach((row) => {
-      const selected = (row.getAttribute("data-path") || "") === this.folder;
-      row.toggleClass("is-selected", selected);
-      row.setAttribute("aria-selected", String(selected));
-    });
-  }
-
   private renderExistingNotes(): void {
     const list = this.existingListEl;
     if (!list) return;
@@ -269,7 +197,7 @@ export class CounterBackupPathModal extends Modal {
       .sort((a, b) => a.path.localeCompare(b.path))
       .slice(0, 200);
     if (!matches.length) {
-      list.createDiv({ cls: "cwt-dc-folder-empty", text: t("dc.mirror.existingEmpty") });
+      list.createDiv({ cls: "cwt-dc-existing-empty", text: t("dc.mirror.existingEmpty") });
       return;
     }
     for (const file of matches) {
@@ -285,7 +213,7 @@ export class CounterBackupPathModal extends Modal {
         this.name = parts.name;
         if (this.manualFolderInput) this.manualFolderInput.value = this.folder;
         if (this.nameInput) this.nameInput.value = this.name;
-        this.syncFolderSelection();
+        this.folderSuggest?.close();
         this.updatePreview();
       });
     }
@@ -350,6 +278,8 @@ export class CounterBackupPathModal extends Modal {
   }
 
   onClose(): void {
+    this.folderSuggest?.close();
+    this.folderSuggest = null;
     this.contentEl.empty();
   }
 }

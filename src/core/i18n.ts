@@ -712,6 +712,8 @@ const en = {
   "dc.mirror.folderManual": "Folder path (manual)",
   "dc.mirror.folderManualDesc":
     "Leave empty for the vault root. You can type a new folder; it is created only when the note is written.",
+  "dc.mirror.folderSuggestPlaceholder": "Start typing a folder name or path…",
+  "dc.mirror.folderRootPick": "Use vault root",
   "dc.mirror.existingSearch": "Search existing notes…",
   "dc.mirror.existingEmpty": "No matching notes.",
   "dc.mirror.name": "File name (.md)",
@@ -1483,6 +1485,8 @@ const ru: Record<I18nKey, string> = {
   "dc.mirror.folderManual": "Путь папки (вручную)",
   "dc.mirror.folderManualDesc":
     "Оставьте пустым для корня хранилища. Можно указать новую папку; она создаётся только при записи заметки.",
+  "dc.mirror.folderSuggestPlaceholder": "Начните вводить название папки или путь…",
+  "dc.mirror.folderRootPick": "Выбрать корень хранилища",
   "dc.mirror.existingSearch": "Поиск существующих заметок…",
   "dc.mirror.existingEmpty": "Подходящих заметок нет.",
   "dc.mirror.name": "Имя файла (.md)",

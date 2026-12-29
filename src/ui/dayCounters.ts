@@ -115,11 +115,16 @@ export class DayCountersWidget {
       setColorAttr(item, "data-cwt-color", event.color);
     }
     const label = counterLabelParts(event, dc.labelFormat);
+    const cards = effectiveCounterStyle(dc) === "cards";
     if (label.emoji) {
       item.createSpan({ cls: "cwt-dc-compact-emoji", text: label.emoji });
     }
     if (label.title) {
-      item.createSpan({ cls: "cwt-dc-compact-label", text: label.title });
+      item.createSpan({
+        cls: "cwt-dc-compact-label",
+        text: label.title,
+        title: cards ? label.title : undefined,
+      });
     }
     item.createSpan({
       cls: "cwt-dc-compact-value",

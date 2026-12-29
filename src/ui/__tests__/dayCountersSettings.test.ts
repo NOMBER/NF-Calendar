@@ -120,8 +120,16 @@ describe("Day Counters widget settings model", () => {
       /\.cwt-dc-compact\.is-style-cards\s+\.cwt-dc-compact-item,[\s\S]*?\{([\s\S]*?)\}/.exec(
         css,
       )?.[1] ?? "";
-    expect(cards).toContain("display: inline-grid");
-    expect(cards).toContain("grid-template-columns");
+    expect(cards).toContain("display: inline-flex");
+    expect(cards).toContain("flex-direction: row");
+    expect(cards).toContain("align-items: center");
+    expect(cards).toContain("justify-content: center");
+    expect(cards).not.toContain("inline-grid");
+    expect(cards).not.toContain("grid-template-columns");
+    expect(cards).toContain("min-width: 0");
+    expect(cards).not.toContain("min-width: 84px");
+    expect(cards).toContain("max-width: 100%");
+    expect(cards).toContain("padding: 4px 8px");
     expect(cards).toContain("background-color: var(--background-primary)");
     expect(cards).toContain("border: 1px solid var(--background-modifier-border)");
     expect(cards).toContain("box-shadow: none");
@@ -141,8 +149,18 @@ describe("Day Counters widget settings model", () => {
       /\.cwt-dc-compact\.is-style-cards\s+\.cwt-dc-compact-value\s*\{([\s\S]*?)\}/.exec(
         css,
       )?.[1] ?? "";
-    expect(cardValue).toContain("grid-column: 1 / -1");
-    expect(cardValue).toContain("text-align: left");
+    expect(cardValue).toContain("flex: 0 0 auto");
+    expect(cardValue).toContain("white-space: nowrap");
+    expect(cardValue).not.toContain("grid-column");
+    const cardLabel =
+      /\.cwt-dc-compact\.is-style-cards\s+\.cwt-dc-compact-label\s*\{([\s\S]*?)\}/.exec(
+        css,
+      )?.[1] ?? "";
+    expect(cardLabel).toContain("text-overflow: ellipsis");
+    expect(cardLabel).toContain("overflow: hidden");
+    expect(cardLabel).toContain("max-width: 120px");
+    // Base compact items remain baseline-aligned for Minimal/Chips.
+    expect(css).toContain('.cwt-dc-compact .cwt-dc-compact-item');
     const dcRow = /\.cwt-dc-row\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
     expect(dcRow).toContain("padding: 2px 8px 4px");
     const mobileRow =
@@ -151,6 +169,17 @@ describe("Day Counters widget settings model", () => {
     expect(mobileRow).toContain("padding-right: 0");
     expect(css).toContain(".cwt-dc-action.cwt-dc-action-danger svg");
     expect(css).not.toContain(".cwt-dc-action.mod-warning");
+    // 1.3.6: folder search is a suggest, not a pre-rendered vault tree.
+    expect(css).not.toContain(".cwt-dc-folder-tree");
+    expect(css).not.toContain(".cwt-dc-folder-item");
+    expect(css).toContain(".cwt-dc-folder-suggestion");
+    const folderInput = /\.cwt-dc-folder-input,\s*\.cwt-dc-name-input\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
+    expect(folderInput).toContain("width: 100%");
+    expect(folderInput).toContain("max-width: 100%");
+    const previewPathCss =
+      /\.cwt-dc-mirror-preview-path\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
+    expect(previewPathCss).toContain("width: 100%");
+    expect(previewPathCss).toContain("overflow-wrap: anywhere");
 
     const emojiField =
       /\.cwt-dc-editor\s+\.cwt-dc-emoji-field\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";

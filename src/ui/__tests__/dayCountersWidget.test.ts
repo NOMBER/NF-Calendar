@@ -619,6 +619,35 @@ describe("DayCountersWidget DOM", () => {
     expect(first.textContent).toBe("Новый год−1d");
   });
 
+  it("keeps full-title tooltips on card labels for truncation without touching Minimal/Chips", () => {
+    const longTitle = "Очень длинное название события для проверки сокращения";
+    const base = baseDc();
+    base.events = base.events.map((e) =>
+      e.id === "c1" ? { ...e, title: longTitle } : e,
+    );
+    const p = makePlugin({
+      ...base,
+      widgetPlacement: "above",
+      style: "cards",
+      labelFormat: "emoji-title",
+    });
+    const w = widget(p);
+    w.update();
+    const item = w.compactEl.querySelector<HTMLElement>(".cwt-dc-compact-item")!;
+    const label = item.querySelector<HTMLElement>(".cwt-dc-compact-label")!;
+    const value = item.querySelector<HTMLElement>(".cwt-dc-compact-value")!;
+    expect(label.textContent).toBe(longTitle);
+    expect(label.getAttribute("title")).toBe(longTitle);
+    expect(item.hasAttribute("title")).toBe(false);
+    expect(value.textContent).toBe("−1d");
+    expect(item.querySelectorAll(".cwt-dc-compact-emoji, .cwt-dc-compact-label, .cwt-dc-compact-value")).toHaveLength(3);
+
+    p.options.dayCounters = { ...p.options.dayCounters, style: "minimal" };
+    w.update();
+    const minimalLabel = w.compactEl.querySelector<HTMLElement>(".cwt-dc-compact-label")!;
+    expect(minimalLabel.hasAttribute("title")).toBe(false);
+  });
+
   it("applies Minimal / Chips / Cards styles by placement (Auto always Minimal)", () => {
     for (const style of ["minimal", "chips", "cards"] as const) {
       const auto = widget(makePlugin({ ...baseDc(), style, widgetPlacement: "auto" }));
