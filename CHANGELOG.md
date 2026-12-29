@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.2 — Critical fix & UI polish
+
+- **Fixed P0: Day Counters editor failed to open** with “Could not open the window. Try again from the command palette.” The date field wrapper received `className: "cwt-dc-field-group cwt-dc-date-field"` as one argument to Obsidian's `addClass()`, which forwards tokens to `DOMTokenList.add()` and throws `InvalidCharacterError` on a class token containing a space; the error bubbled from `DayCounterModal.onOpen()` through the existing `plugin.show()` timeout handler. `createDateField` now splits class names into separate tokens before calling `addClass()`, and all other new `addClass()` calls were audited (single tokens or separate variadic arguments). Regression tests use strict DOMTokenList semantics.
+- **Stable widget toggle**: the compact icon+count button stays in its fixed place next to the month title with 3 px margin and identical size in collapsed/expanded states. Expanded slot content is a separate element placed by the existing placement setting (auto header preferred, above or below the grid; row above the grid when space is short) while collapsed content is detached; the month title, Today and navigation buttons no longer shift. Full calendar keeps the compact toggle + content zone stable.
+- **Arrows/actions**: the main picker arrow is always visible and bordered; reorder arrows only render when more than one counter is visible, appear on hover/focus (always on touch) as an absolute overlay and never change slot width or trigger placement recalculation.
+- **Tooltips**: removed duplicate native `title` attributes from new UI buttons that already use `aria-label` (Obsidian tooltip + accessibility), keeping one localized visual tooltip per control.
+- No changes to the approved 1.3.1 settings navigation or to calendar, Photo Memories, important days, backup formats/settings compatibility. Local-only, no new dependencies, id `nf-calendar`, min Obsidian 1.8.7, settings schema v15 and backup snapshot v1 remain compatible.
+
 ## 1.3.1 — UI polish & Day Counters fixes
 
 - **Settings navigation**: the table of contents is no longer sticky and takes less vertical space; links are grouped into three compact localized columns (📅 Calendar, 📝 Notes, ⚙️ Management) with an automatic 2/1-column layout on narrow screens. Section headings share one left edge and each has a small arrow-up button that scrolls the plugin settings container back to the contents (not the main app).
