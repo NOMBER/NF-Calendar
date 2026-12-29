@@ -30,7 +30,7 @@ describe("monthGridDates", () => {
 describe("full calendar settings migration (v13)", () => {
   it("old data gets defaults without losing anything", () => {
     const { settings, migratedFrom } = migrateSettings({ settingsVersion: 12, showUpcoming: false, menuPosition: "toolbar" });
-    expect(SETTINGS_VERSION).toBe(14);
+    expect(SETTINGS_VERSION).toBe(15);
     expect(migratedFrom).toBe(12);
     expect(settings.showUpcoming).toBe(false);
     expect(settings.menuPosition).toBe("toolbar");

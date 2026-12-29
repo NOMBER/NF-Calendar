@@ -5,7 +5,7 @@ import { get } from "svelte/store";
 
 import { TRIGGER_ON_OPEN, VIEW_TYPE_CALENDAR } from "src/constants";
 import { getWeeklyNote } from "src/core/dates";
-import { t } from "src/core/i18n";
+import { getLanguage, t } from "src/core/i18n";
 import type { ISettings } from "src/core/settings";
 import { holidayStore, holidaysFor } from "src/io/holidays";
 import { getDateFromFile, noteFormat } from "src/io/notes";
@@ -22,9 +22,26 @@ import {
   dotsSource,
 } from "./sources";
 import { activeFile, dailyNotes, monthlyNotes, settings, weeklyNotes } from "./stores";
+import { counterRevision, counterToday } from "./counterState";
 import { applyColorVarsIn } from "./colors";
 import { TemplatePreview } from "./templatePreview";
 import { renderUpcoming } from "./upcoming";
+import { DayCountersWidget, hasVisibleCounterSlots } from "./dayCounters";
+import {
+  COMPACT_ITEM_GAP,
+  chooseCompactPlacement,
+  compactHeaderFits,
+  estimateCompactStripWidth,
+  placeCounterHeaderItem,
+  placeCounterWidget,
+} from "./dayCountersLayout";
+import type { CounterPlacement } from "./dayCountersLayout";
+import {
+  counterLabel,
+  formatWidgetCounterValue,
+  resolveCounter,
+  slotEvents,
+} from "src/core/dayCounters";
 
 interface CalendarHandle {
   tick: () => void;
@@ -42,6 +59,10 @@ export default class CalendarView extends ItemView {
   private fullButton: HTMLElement | null = null;
   private upcomingEl: HTMLElement;
   private preview: TemplatePreview;
+  private dayCountersWidget: DayCountersWidget | null = null;
+  private dayCountersRow: HTMLElement | null = null;
+  private counterLayoutFrame: number | null = null;
+  private lastCounterPanelWidth = -1;
 
   constructor(
     leaf: WorkspaceLeaf,
@@ -60,12 +81,20 @@ export default class CalendarView extends ItemView {
     this.settings = null;
     this.register(
       settings.subscribe((val) => {
+        const prev = this.settings;
         this.settings = val;
-        this.calendar?.tick();
-        this.placeMenuButton();
-        this.renderUpcoming();
+        // Day Counters-only changes must not re-render calendar cells or the
+        // upcoming list; only the widget itself is updated.
+        if (!prev || settingsWithoutDayCounters(prev) !== settingsWithoutDayCounters(val)) {
+          this.calendar?.tick();
+          this.placeMenuButton();
+          this.renderUpcoming();
+        }
+        this.layoutDayCounters(true);
       }),
     );
+    this.register(counterToday.subscribe(() => this.layoutDayCounters(true)));
+    this.register(counterRevision.subscribe(() => this.layoutDayCounters(true)));
     this.register(
       holidayStore.subscribe(() => {
         this.calendar?.tick();
@@ -90,7 +119,12 @@ export default class CalendarView extends ItemView {
 
   onClose(): Promise<void> {
     this.preview.hide();
+    this.cancelCounterLayout();
     this.calendar?.$destroy();
+    this.dayCountersWidget?.destroy();
+    this.dayCountersWidget = null;
+    this.dayCountersRow?.detach();
+    this.dayCountersRow = null;
     return Promise.resolve();
   }
 
@@ -147,11 +181,33 @@ export default class CalendarView extends ItemView {
     }) as unknown as CalendarHandle;
     this.placeMenuButton();
     applyColorVarsIn(this.containerEl);
+    this.dayCountersWidget = new DayCountersWidget(this.plugin, "sidebar");
+    this.dayCountersRow = createDiv({ cls: "cwt-dc-row" });
+    this.layoutDayCounters(true);
+    if (typeof ResizeObserver !== "undefined") {
+      const resizeObserver = new ResizeObserver((entries) => {
+        const width =
+          entries[0]?.contentRect?.width ?? calendarEl.clientWidth;
+        if (Math.abs(width - this.lastCounterPanelWidth) < 1) return;
+        this.lastCounterPanelWidth = width;
+        this.scheduleCounterLayout();
+      });
+      resizeObserver.observe(calendarEl);
+      this.register(() => resizeObserver.disconnect());
+    }
     // Put the button back if the calendar ever re-creates its header.
     const observer = new MutationObserver(() => {
       const wantFull = !!this.settings?.fullCalendar?.showOpenButton;
       if (!this.menuButton.isConnected || (wantFull && !this.fullButton?.isConnected)) {
         this.placeMenuButton();
+      }
+      const activeWidget = this.dayCountersWidget;
+      if (
+        activeWidget &&
+        this.dayCounterActive() &&
+        !activeWidget.compactEl.isConnected
+      ) {
+        this.layoutDayCounters(false);
       }
       applyColorVarsIn(this.containerEl);
     });
@@ -298,6 +354,165 @@ export default class CalendarView extends ItemView {
   refresh(): void {
     this.calendar?.tick();
     this.renderUpcoming();
+    this.layoutDayCounters(false);
+  }
+
+  private dayCounterActive(): boolean {
+    return !!this.settings &&
+      hasVisibleCounterSlots(this.settings.dayCounters, get(counterToday), "sidebar");
+  }
+
+  private scheduleCounterLayout(): void {
+    if (this.counterLayoutFrame !== null) return;
+    const run = () => {
+      this.counterLayoutFrame = null;
+      this.layoutDayCounters(false);
+    };
+    if (typeof window.requestAnimationFrame === "function") {
+      this.counterLayoutFrame = window.requestAnimationFrame(run);
+    } else {
+      this.counterLayoutFrame = window.setTimeout(run, 0);
+    }
+  }
+
+  private cancelCounterLayout(): void {
+    if (this.counterLayoutFrame === null) return;
+    if (typeof window.cancelAnimationFrame === "function") {
+      window.cancelAnimationFrame(this.counterLayoutFrame);
+    } else {
+      window.clearTimeout(this.counterLayoutFrame);
+    }
+    this.counterLayoutFrame = null;
+  }
+
+  private measureNavReservedWidth(
+    nav: HTMLElement | null,
+    exclude: HTMLElement[],
+  ): number {
+    if (!nav) return 0;
+    let width = 0;
+    for (const child of Array.from(nav.children)) {
+      if (exclude.includes(child as HTMLElement) || !isHtmlElement(child)) continue;
+      width += child.offsetWidth || 0;
+    }
+    // Nav padding/gaps (Nav.svelte padding: 0 8px) + widget margins.
+    return width + 16;
+  }
+
+  private measureCompactAvailable(nav: HTMLElement, compactEl: HTMLElement): number {
+    const navRect = nav.getBoundingClientRect();
+    const view = nav.ownerDocument?.defaultView;
+    if (!view || navRect.width <= 0) return 0;
+    const style = view.getComputedStyle(nav);
+    const padding =
+      (parseFloat(style.paddingLeft || "0") || 0) +
+      (parseFloat(style.paddingRight || "0") || 0);
+    let used = 0;
+    let measured = false;
+    for (const child of Array.from(nav.children)) {
+      if (child === compactEl || !isHtmlElement(child)) continue;
+      const rect = child.getBoundingClientRect();
+      const width = rect.width || child.offsetWidth || 0;
+      if (width > 0) measured = true;
+      used += width;
+    }
+    if (!measured) return 0;
+    return navRect.width - padding - used;
+  }
+
+  private measureCompactWidth(
+    compactEl: HTMLElement,
+    items: Array<{ label: string; emojiOnly?: boolean; valueText: string }>,
+  ): number {
+    const children = Array.from(compactEl.children).filter(isHtmlElement);
+    if (!children.length) return estimateCompactStripWidth(items);
+    let sum = 0;
+    let measured = false;
+    for (const child of children) {
+      const width = child.getBoundingClientRect().width || child.offsetWidth || 0;
+      if (width > 0) measured = true;
+      sum += width;
+    }
+    if (!measured) return estimateCompactStripWidth(items);
+    return Math.ceil(sum + COMPACT_ITEM_GAP * Math.max(0, children.length - 1));
+  }
+
+  /**
+   * Minimal persistent placement: compact values sit between the month title
+   * and navigation using the actual free header width; when they do not fit
+   * they move to a single compact row above the grid (or below when chosen).
+   */
+  private layoutDayCounters(updateWidget: boolean): void {
+    const widget = this.dayCountersWidget;
+    const row = this.dayCountersRow;
+    if (!widget || !row || !this.calendarEl || !this.settings) {
+      return;
+    }
+    const dc = this.settings.dayCounters;
+    const today = get(counterToday);
+    const lang = getLanguage();
+    const active = hasVisibleCounterSlots(dc, today, "sidebar");
+    if (!active) {
+      widget.compactEl.detach();
+      row.detach();
+      return;
+    }
+    if (updateWidget || widget.compactEl.childElementCount === 0) {
+      widget.update();
+    }
+    const nav = this.calendarEl.querySelector<HTMLElement>(".nav");
+    const panelWidth =
+      nav?.clientWidth || this.calendarEl.clientWidth || this.contentEl.clientWidth || 0;
+    this.lastCounterPanelWidth = this.calendarEl.clientWidth || panelWidth;
+    const entries = slotEvents(dc, today);
+    const compactItems = entries.map(({ event }) => {
+      const resolved = resolveCounter(event, today);
+      return {
+        label: counterLabel(event, dc.labelFormat),
+        emojiOnly: dc.labelFormat === "emoji" && !!event.emoji,
+        valueText: formatWidgetCounterValue(
+          resolved,
+          event.displayFormat,
+          dc.timeFormat,
+          lang,
+        ),
+      };
+    });
+    const headerTitle = nav?.querySelector<HTMLElement>(".title");
+    const headerAvailable = !!nav && !!headerTitle && headerTitle.parentElement === nav;
+    let placement: CounterPlacement;
+    if (!headerAvailable) {
+      placement = dc.widgetPlacement === "below" ? "below" : "above";
+    } else if (dc.widgetPlacement === "above" || dc.widgetPlacement === "below") {
+      placement = dc.widgetPlacement;
+    } else {
+      // Put it in the header to measure actual rendered widths/free space.
+      placeCounterHeaderItem(this.calendarEl, widget.compactEl);
+      const available = this.measureCompactAvailable(nav, widget.compactEl);
+      const width = this.measureCompactWidth(widget.compactEl, compactItems);
+      placement = compactHeaderFits(available, width) ? "header" : "above";
+      if (available <= 0 || width <= 0) {
+        placement = chooseCompactPlacement({
+          panelWidth,
+          reservedWidth: this.measureNavReservedWidth(nav, [widget.compactEl]),
+          items: compactItems,
+        });
+      }
+    }
+    if (placement === "header" && headerAvailable) {
+      placeCounterHeaderItem(this.calendarEl, widget.compactEl);
+      row.detach();
+      return;
+    }
+    if (widget.compactEl.parentElement !== row) {
+      row.prepend(widget.compactEl);
+    }
+    placeCounterWidget({
+      widget: widget.compactEl,
+      calendarEl: this.calendarEl,
+      row,
+      placement: placement === "below" ? "below" : "above",
+    });
   }
 
   private renderUpcoming(): void {
@@ -452,4 +667,11 @@ export function isOnHolidayMark(dayEl: HTMLElement, e: MouseEvent): boolean {
   const rect = dayEl.getBoundingClientRect();
   const size = Math.max(14, rect.height * 0.5);
   return e.clientX >= rect.right - size && e.clientY <= rect.top + size;
+}
+
+/** Everything except Day Counters (a counter change must not tick the grid). */
+function settingsWithoutDayCounters(s: ISettings): string {
+  const { dayCounters: _dayCounters, ...rest } = s;
+  void _dayCounters;
+  return JSON.stringify(rest);
 }

@@ -21,7 +21,7 @@ import {
   setMenuItemVisible,
 } from "../core/menuItems";
 import type { IMenuItemPref, MenuItemId } from "../core/menuItems";
-import { Notice, PluginSettingTab, Setting } from "obsidian";
+import { Notice, PluginSettingTab, Setting, TFile, setIcon } from "obsidian";
 import type { SliderComponent, TextComponent } from "obsidian";
 import type { App } from "obsidian";
 import { get } from "svelte/store";
@@ -61,6 +61,29 @@ import { typeLabel } from "./labels";
 import { COVER_PICKS, DIM_MAX, clampDim } from "src/core/photos";
 import type { IFullCalendarSettings } from "src/core/fullCalendar";
 import { isOneOf } from "src/core/unknown";
+import {
+  COUNTER_ALIGNS,
+  COUNTER_LABEL_FORMATS,
+  COUNTER_STYLES,
+  COUNTER_TIME_FORMATS,
+  COUNTER_WIDGET_PLACEMENTS,
+  assignSlot,
+  clearEventFromSlots,
+  isAutoArchived,
+  moveCounterOrder,
+  orderedCounters,
+  setCounterPinned,
+  setSlotCount,
+} from "src/core/dayCounters";
+import type { CounterEvent, CounterWidgetPlacement } from "src/core/dayCounters";
+import type { IMirrorSyncResult } from "src/io/counterBackup";
+import { counterBackupStatus, counterToday } from "src/ui/counterState";
+import { ConfirmationModal } from "src/ui/modals/confirm";
+import { SETTINGS_NAV_GROUPS, scrollSettingsTo } from "./settingsNav";
+import {
+  visibleSlotCountFor,
+  widgetSettingsCapabilities,
+} from "./dayCountersSettings";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -84,12 +107,15 @@ export class CalendarSettingsTab extends PluginSettingTab {
 
   display(): void {
     const { containerEl } = this;
+    this.statusUnsub?.();
+    this.statusUnsub = null;
     containerEl.empty();
     containerEl.addClass("cwt-settings");
     this.sections = [];
     const nav = containerEl.createDiv("cwt-settings-nav");
     nav.setAttr("role", "navigation");
     nav.setAttr("aria-label", t("settings.navLabel"));
+    this.navEl = nav;
 
     this.heading(t("settings.general"), "general", t("nav.general"));
     this.addLanguage();
@@ -105,6 +131,9 @@ export class CalendarSettingsTab extends PluginSettingTab {
 
     this.heading(t("settings.importantSection"), "important", t("nav.important"));
     this.addUpcoming();
+
+    this.heading(t("settings.dayCountersSection"), "counters", t("nav.counters"));
+    this.addDayCounters();
 
     this.addPeriodicSection("day");
     this.addPeriodicSection("week");
@@ -133,18 +162,36 @@ export class CalendarSettingsTab extends PluginSettingTab {
   }
 
   private sections: { id: string; label: string; el: HTMLElement }[] = [];
+  private navEl: HTMLElement | null = null;
 
-  /** Quick links to the sections; sticky at the top of the settings pane (CSS). */
+  /** Three compact themed columns of section links (no sticky overlay). */
   private fillNav(nav: HTMLElement): void {
-    for (const s of this.sections) {
-      const a = nav.createEl("a", { cls: "cwt-settings-nav-link", text: s.label, href: "#" });
+    const byId = new Map(this.sections.map((s) => [s.id, s]));
+    const addLink = (parent: HTMLElement, id: string) => {
+      const s = byId.get(id);
+      if (!s) return;
+      const a = parent.createEl("a", { cls: "cwt-settings-nav-link", text: s.label, href: "#" });
       a.addEventListener("click", (e) => {
         e.preventDefault();
-        // Keep the heading below the sticky bar.
-        s.el.style.scrollMarginTop = `${nav.offsetHeight + 8}px`;
-        s.el.scrollIntoView({ behavior: "smooth", block: "start" });
+        scrollSettingsTo(this.containerEl, s.el);
       });
+    };
+    for (const group of SETTINGS_NAV_GROUPS) {
+      const groupEl = nav.createDiv({
+        cls: "cwt-settings-nav-group",
+        attr: { "data-group": group.id },
+      });
+      groupEl.createDiv({
+        cls: "cwt-settings-nav-group-title",
+        text: t(group.titleKey),
+      });
+      for (const id of group.sections) addLink(groupEl, id);
     }
+  }
+
+  private scrollToNav(): void {
+    if (!this.navEl) return;
+    scrollSettingsTo(this.containerEl, this.navEl);
   }
 
   /**
@@ -157,9 +204,19 @@ export class CalendarSettingsTab extends PluginSettingTab {
 
   private heading(text: string, id?: string, navLabel?: string): void {
     const s = new Setting(this.containerEl).setName(text).setHeading();
+    s.settingEl.addClass("cwt-settings-section");
     if (id) {
-      s.settingEl.addClass("cwt-settings-section");
       s.settingEl.setAttr("data-section", id);
+      const control = s.controlEl ?? s.settingEl;
+      const back = control.createEl("button", {
+        cls: "clickable-icon cwt-settings-back-top",
+        attr: {
+          type: "button",
+          "aria-label": t("settings.backToTop"),
+        },
+      });
+      setIcon(back, "arrow-up");
+      back.addEventListener("click", () => this.scrollToNav());
       this.sections.push({ id, label: navLabel || text, el: s.settingEl });
     }
   }
@@ -313,6 +370,7 @@ export class CalendarSettingsTab extends PluginSettingTab {
       nextDaily: t("cmd.nextDaily"),
       applyTemplate: t("cmd.applyTemplate"),
       openFullCalendar: t("cmd.openFull"),
+      dayCounters: t("cmd.openDayCounters"),
       importantList: t("cmd.importantList"),
       statistics: t("cmd.statistics"),
       openRandomSaved: t("menuItem.openRandomSaved"),
@@ -1209,6 +1267,428 @@ export class CalendarSettingsTab extends PluginSettingTab {
         });
         break;
     }
+  }
+
+  // ---------- day counters (1.3.0) ----------
+
+  private statusUnsub: (() => void) | null = null;
+
+  hide(): void {
+    this.statusUnsub?.();
+    this.statusUnsub = null;
+    super.hide();
+  }
+
+  private counterWrite(
+    fn: (dc: ISettings["dayCounters"]) => ISettings["dayCounters"],
+    rerender = false,
+  ): Promise<void> {
+    return this.write((old) => ({ dayCounters: fn(old.dayCounters) })).then(() => {
+      if (rerender) this.redraw();
+    });
+  }
+
+  private mirrorStatusText(res: IMirrorSyncResult): string {
+    switch (res.state) {
+      case "saved": {
+        const when = res.at ? window.moment(res.at).format("LLL") : "";
+        return t("dc.mirror.status.saved", { time: when || "—" });
+      }
+      case "never":
+        return t("dc.mirror.status.never");
+      case "missing":
+        return t("dc.mirror.status.missing");
+      case "unowned":
+        return t("dc.mirror.status.unowned");
+      case "conflict":
+        return t("dc.mirror.status.conflict");
+      case "error": {
+        if (res.reason) return t(`dc.mirror.err.${res.reason}` as I18nKey);
+        return t("dc.mirror.status.error", { message: res.error || "?" });
+      }
+      default:
+        return t("dc.mirror.status.disabled");
+    }
+  }
+
+  private addDayCounters(): void {
+    const dc = () => this.options.dayCounters;
+    void this.plugin.refreshCounterMirrorStatus();
+    this.containerEl.createEl("p", {
+      cls: "setting-item-description",
+      text: t("settings.dayCountersIntro"),
+    });
+
+    const toggle = (
+      name: I18nKey,
+      key: "showInSidebar" | "showInFullCalendar",
+      desc = false,
+    ) => {
+      const setting = new Setting(this.containerEl)
+        .setName(t(name))
+        .setDesc(desc ? t("settings.dcShowDesc") : "");
+      setting.settingEl.toggleClass("cwt-dc-toggle", true);
+      setting.addToggle((tg) => {
+        tg.setValue(dc()[key]);
+        tg.onChange((v) =>
+          launch(() => this.counterWrite((d) => ({ ...d, [key]: v }))),
+        );
+      });
+    };
+    toggle("settings.dcShowSidebar", "showInSidebar", true);
+    toggle("settings.dcShowFull", "showInFullCalendar");
+
+    const placement = dc().widgetPlacement;
+    const capabilities = widgetSettingsCapabilities(placement);
+    const visibleSlots = visibleSlotCountFor(placement, dc().slotCount);
+
+    new Setting(this.containerEl)
+      .setName(t("settings.dcPlacement"))
+      .setDesc(t("settings.dcPlacementDesc"))
+      .addDropdown((d) => {
+        for (const p of COUNTER_WIDGET_PLACEMENTS) {
+          d.addOption(p, t(`placement.${p}` as I18nKey));
+        }
+        d.setValue(placement);
+        d.onChange((v) =>
+          launch(() =>
+            this.counterWrite(
+              (s) => ({
+                ...s,
+                widgetPlacement: COUNTER_WIDGET_PLACEMENTS.includes(v as CounterWidgetPlacement)
+                  ? (v as CounterWidgetPlacement)
+                  : s.widgetPlacement,
+              }),
+              true,
+            ),
+          ),
+        );
+      });
+
+    new Setting(this.containerEl)
+      .setName(t("settings.dcAlign"))
+      .setDesc(capabilities.alignEditable ? "" : t("settings.dcAlignAutoDesc"))
+      .addDropdown((d) => {
+        for (const a of COUNTER_ALIGNS) d.addOption(a, t(`align.${a}` as I18nKey));
+        d.setValue(dc().align);
+        d.setDisabled(!capabilities.alignEditable);
+        d.onChange((v) =>
+          launch(() =>
+            this.counterWrite((s) => ({
+              ...s,
+              align: COUNTER_ALIGNS.includes(v as (typeof COUNTER_ALIGNS)[number])
+                ? (v as (typeof COUNTER_ALIGNS)[number])
+                : s.align,
+            })),
+          ),
+        );
+      });
+
+    new Setting(this.containerEl)
+      .setName(t("settings.dcSlots"))
+      .setDesc(t("settings.dcSlotsDesc"))
+      .addDropdown((d) => {
+        for (let n = 1; n <= capabilities.visibleSlotLimit; n++) {
+          d.addOption(String(n), String(n));
+        }
+        d.setValue(String(visibleSlots));
+        d.onChange((v) =>
+          launch(() => this.counterWrite((s) => setSlotCount(s, Number(v)), true)),
+        );
+      });
+
+    const today = get(counterToday);
+    const activeEvents = orderedCounters(dc().events).filter(
+      (ev) => !ev.archived && !isAutoArchived(ev, today),
+    );
+    for (let i = 0; i < visibleSlots; i++) {
+      new Setting(this.containerEl)
+        .setName(t("settings.dcSlotN", { n: i + 1 }))
+        .addDropdown((d) => {
+          d.addOption("", t("settings.dcSlotEmpty"));
+          for (const ev of activeEvents) {
+            const dir = ev.kind === "countdown" ? t("manager.countdown") : t("manager.countup");
+            d.addOption(ev.id, `${ev.emoji ? `${ev.emoji} ` : ""}${ev.title} — ${ev.date} · ${dir}`);
+          }
+          d.setValue(dc().slots[i] || "");
+          d.onChange((v) =>
+            launch(() => this.counterWrite((s) => assignSlot(s, i, v || null), true)),
+          );
+        });
+    }
+
+    if (capabilities.showStyle) {
+      new Setting(this.containerEl)
+        .setName(t("settings.dcStyle"))
+        .addDropdown((d) => {
+          for (const s of COUNTER_STYLES) d.addOption(s, t(`style.${s}` as I18nKey));
+          d.setValue(dc().style);
+          d.onChange((v) =>
+            launch(() =>
+              this.counterWrite((s) => ({
+                ...s,
+                style: COUNTER_STYLES.includes(v as (typeof COUNTER_STYLES)[number])
+                  ? (v as (typeof COUNTER_STYLES)[number])
+                  : s.style,
+              })),
+            ),
+          );
+        });
+    }
+
+    new Setting(this.containerEl)
+      .setName(t("settings.dcLabelFormat"))
+      .addDropdown((d) => {
+        for (const f of COUNTER_LABEL_FORMATS) {
+          d.addOption(f, t(`labelFormat.${f}` as I18nKey));
+        }
+        d.setValue(dc().labelFormat);
+        d.onChange((v) =>
+          launch(() =>
+            this.counterWrite((s) => ({
+              ...s,
+              labelFormat: COUNTER_LABEL_FORMATS.includes(v as (typeof COUNTER_LABEL_FORMATS)[number])
+                ? (v as (typeof COUNTER_LABEL_FORMATS)[number])
+                : s.labelFormat,
+            })),
+          ),
+        );
+      });
+
+    new Setting(this.containerEl)
+      .setName(t("settings.dcTimeFormat"))
+      .addDropdown((d) => {
+        for (const f of COUNTER_TIME_FORMATS) {
+          d.addOption(f, t(`timeFormat.${f}` as I18nKey));
+        }
+        d.setValue(dc().timeFormat);
+        d.onChange((v) =>
+          launch(() =>
+            this.counterWrite((s) => ({
+              ...s,
+              timeFormat: COUNTER_TIME_FORMATS.includes(v as (typeof COUNTER_TIME_FORMATS)[number])
+                ? (v as (typeof COUNTER_TIME_FORMATS)[number])
+                : s.timeFormat,
+            })),
+          ),
+        );
+      });
+
+    // catalog
+    new Setting(this.containerEl)
+      .setName(t("settings.dcCatalog"))
+      .setDesc(t("settings.dcCatalogDesc"))
+      .addButton((b) =>
+        b.setButtonText(t("settings.dcOpenManager")).onClick(() => launch(() => this.plugin.openDayCounters())),
+      )
+      .addButton((b) =>
+        b.setButtonText(t("settings.dcAddCountdown")).onClick(() => this.plugin.openCounterEditor(null, "countdown")),
+      )
+      .addButton((b) =>
+        b.setButtonText(t("settings.dcAddCountup")).onClick(() => this.plugin.openCounterEditor(null, "countup")),
+      );
+
+    const events = orderedCounters(dc().events);
+    if (!events.length) {
+      new Setting(this.containerEl).setDesc(t("settings.dcEventsEmpty"));
+    } else {
+      const list = this.containerEl.createDiv("cwt-dc-settings-list");
+      events.forEach((ev, idx) => this.renderCounterSettingRow(list, ev, idx, events.length));
+    }
+
+    // meta note mirror
+    new Setting(this.containerEl)
+      .setName(t("settings.dcMirror"))
+      .setHeading()
+      .settingEl.addClass("cwt-settings-subheading");
+    this.containerEl.createEl("p", {
+      cls: "setting-item-description",
+      text: t("settings.dcMirrorDesc"),
+    });
+    new Setting(this.containerEl)
+      .setName(t("settings.dcMirrorEnable"))
+      .setDesc(t("settings.dcMirrorPathDesc"))
+      .addToggle((tg) => {
+        tg.setValue(dc().mirrorEnabled);
+        tg.onChange((v) => {
+          launch(async () => {
+            if (v && !this.options.dayCounters.mirrorPath) {
+              new Notice(t("dc.mirror.needPath"));
+              this.redraw();
+              return;
+            }
+            await this.plugin.setCounterMirrorConfig({ enabled: v });
+            this.redraw();
+          });
+        });
+      });
+
+    const currentPath = dc().mirrorPath;
+    new Setting(this.containerEl)
+      .setName(t("settings.dcMirrorPath"))
+      .setDesc(currentPath || t("settings.dcMirrorPathPlaceholder"));
+
+    const mirrorRow = this.containerEl.createDiv({
+      cls: "cwt-button-row cwt-dc-mirror-actions",
+    });
+    const addMirrorButton = (label: string, onClick: () => void) => {
+      const b = mirrorRow.createEl("button", { text: label, attr: { type: "button" } });
+      b.addEventListener("click", onClick);
+      return b;
+    };
+    addMirrorButton(t("settings.dcMirrorChoose"), () => {
+      this.plugin.chooseCounterBackupPath(() => this.redraw());
+    });
+    addMirrorButton(t("settings.dcMirrorOpen"), () => {
+      launch(async () => {
+        const path = this.options.dayCounters.mirrorPath;
+        if (!path) {
+          new Notice(t("dc.restore.noFile"));
+          return;
+        }
+        const file = this.app.vault.getAbstractFileByPath(path);
+        if (file instanceof TFile) {
+          await this.app.workspace.getLeaf(false).openFile(file);
+        } else {
+          new Notice(t("dc.mirror.status.missing"));
+        }
+      });
+    });
+    addMirrorButton(t("settings.dcMirrorUpdate"), () => {
+      launch(() => this.updateCounterMirrorFromSettings());
+    });
+    addMirrorButton(t("settings.dcMirrorRestore"), () => {
+      this.plugin.showRestoreCountersFromBackup();
+    });
+    if (dc().preRestore) {
+      addMirrorButton(t("dc.action.undoRestore"), () => {
+        launch(async () => {
+          await this.plugin.undoLastCounterRestore();
+          this.redraw();
+        });
+      });
+    }
+
+    const statusSetting = new Setting(this.containerEl).setName(t("settings.dcMirrorStatus"));
+    const statusEl = statusSetting.descEl.createDiv({ cls: "cwt-dc-mirror-status" });
+    statusEl.setText(this.mirrorStatusText(get(counterBackupStatus)));
+    this.statusUnsub = counterBackupStatus.subscribe((st) => {
+      statusEl.setText(this.mirrorStatusText(st));
+    });
+  }
+
+  private renderCounterSettingRow(
+    list: HTMLElement,
+    ev: CounterEvent,
+    idx: number,
+    count: number,
+  ): void {
+    const today = get(counterToday);
+    const archived = ev.archived || isAutoArchived(ev, today);
+    const row = list.createDiv({ cls: "cwt-dc-settings-row" });
+    if (archived) row.addClass("is-archived");
+    row.createSpan({
+      cls: "cwt-dc-settings-title",
+      text: `${ev.emoji ? `${ev.emoji} ` : ""}${ev.title}`,
+    });
+    row.createSpan({
+      cls: "cwt-dc-settings-meta",
+      text: `${ev.kind === "countdown" ? t("manager.countdown") : t("manager.countup")} · ${ev.date}${
+        archived ? ` · ${t("manager.inArchive")}` : ""
+      }`,
+    });
+    const btns = row.createDiv("cwt-dc-settings-actions");
+    const btn = (
+      icon: string,
+      label: string,
+      fn: () => void | Promise<void>,
+      disabled = false,
+      cls = "",
+    ) => {
+      const b = btns.createEl("button", {
+        cls: `clickable-icon cwt-dc-action ${cls}`,
+        attr: { type: "button", "aria-label": label },
+      });
+      setIcon(b, icon);
+      b.disabled = disabled;
+      b.addEventListener("click", () => launch(fn));
+    };
+    btn("pencil", t("dc.action.edit"), () => this.plugin.openCounterEditor(ev));
+    btn(
+      ev.pinned ? "pin-off" : "pin",
+      t(ev.pinned ? "dc.action.unpin" : "dc.action.pin"),
+      () =>
+        this.counterWrite((s) => ({
+          ...s,
+          events: setCounterPinned(s.events, ev.id, !ev.pinned),
+        })),
+    );
+    btn("arrow-up", t("settings.menuUp"), () =>
+      this.counterWrite((s) => ({ ...s, events: moveCounterOrder(s.events, ev.id, -1) }), true),
+      idx === 0,
+    );
+    btn("arrow-down", t("settings.menuDown"), () =>
+      this.counterWrite((s) => ({ ...s, events: moveCounterOrder(s.events, ev.id, 1) }), true),
+      idx === count - 1,
+    );
+    btn(
+      archived ? "archive-restore" : "archive",
+      t(archived ? "dc.action.unarchive" : "dc.action.archive"),
+      async () => {
+        await this.plugin.setCounterArchived(ev.id, !archived);
+        this.redraw();
+      },
+    );
+    if (!archived && this.options.dayCounters.slots.includes(ev.id)) {
+      btn("minus-circle", t("dc.action.removeSlot"), () =>
+        this.counterWrite((s) => clearEventFromSlots(s, ev.id)),
+      );
+    }
+  }
+
+  private async updateCounterMirrorFromSettings(): Promise<void> {
+    if (!this.options.dayCounters.mirrorPath) {
+      new Notice(t("dc.mirror.needPath"));
+      return;
+    }
+    const res = await this.plugin.syncCounterMirrorExplicit();
+    if (res.state === "saved") {
+      new Notice(t("dc.mirror.done"));
+      this.redraw();
+      return;
+    }
+    if (res.needsConfirm) {
+      const path = res.path;
+      const title = t("dc.mirror.confirmTitle");
+      const text =
+        res.needsConfirm === "append"
+          ? t("dc.mirror.confirmAppend", { path })
+          : res.needsConfirm === "overwrite"
+            ? t("dc.mirror.confirmOverwrite", { path })
+            : t("dc.mirror.confirmRecreate", { path });
+      const flags =
+        res.needsConfirm === "append"
+          ? { confirmAppend: true }
+          : res.needsConfirm === "overwrite"
+            ? { confirmOverwrite: true }
+            : { confirmCreateMissing: true };
+      this.plugin.show(
+        new ConfirmationModal(this.app, {
+          title,
+          text,
+          cta: t("dc.mirror.ack"),
+          warning: true,
+          onAccept: async () => {
+            const second = await this.plugin.syncCounterMirrorExplicit(flags);
+            if (second.state === "saved") new Notice(t("dc.mirror.done"));
+            this.redraw();
+          },
+        }),
+      );
+      return;
+    }
+    new Notice(this.mirrorStatusText(res));
+    this.redraw();
   }
 
   // ---------- advanced ----------
