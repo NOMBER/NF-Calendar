@@ -26,7 +26,7 @@ export interface ICounterPlacementInput {
   /** Measured width of all nav content except the widget (title + buttons). */
   reservedWidth: number;
   slots: ICounterPlacementSlot[];
-  style: "chips" | "cards";
+  style: "minimal" | "chips" | "cards";
   collapsed?: boolean;
 }
 

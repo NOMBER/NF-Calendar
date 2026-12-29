@@ -1699,11 +1699,13 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  box-sizing: border-box;
   width: auto;
   height: auto;
   min-width: 0;
   min-height: 0;
+  max-width: 100%;
   margin: 0;
   padding: 0;
   appearance: none;
@@ -1726,6 +1728,11 @@
   text-align: left;
   text-decoration: none;
   transform: none;
+}
+
+/* Header items keep their intrinsic width; row/full-calendar items may shrink and wrap. */
+.cwt-view .nav .cwt-dc-compact .cwt-dc-compact-item {
+  flex: 0 0 auto;
 }
 
 .cwt-dc-compact .cwt-dc-compact-item:hover,
@@ -1779,14 +1786,67 @@
 }
 
 .cwt-dc-compact-value {
+  min-width: 0;
   color: var(--cwt-c, var(--cwt-dc-c));
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .cwt-dc-compact-item.is-dragging { opacity: 0.5; }
 .cwt-dc-compact-item.is-dragover { outline: 1px dashed var(--interactive-accent); }
+
+/* Widget styles: Minimal stays plain text; Chips and Cards are for Above/Below. */
+.cwt-dc-compact.is-style-chips .cwt-dc-compact-item,
+.cwt-view .nav .cwt-dc-compact.is-style-chips .cwt-dc-compact-item,
+.cwt-dc-fc-host .cwt-dc-compact.is-style-chips .cwt-dc-compact-item {
+  gap: 3px;
+  max-width: 100%;
+  padding: 2px 6px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background-color: var(--background-secondary);
+  background-image: none;
+  box-shadow: none;
+  line-height: 1.3;
+}
+
+.cwt-dc-compact.is-style-chips .cwt-dc-compact-item:hover,
+.cwt-view .nav .cwt-dc-compact.is-style-chips .cwt-dc-compact-item:hover,
+.cwt-dc-fc-host .cwt-dc-compact.is-style-chips .cwt-dc-compact-item:hover {
+  background-color: var(--background-modifier-hover);
+  box-shadow: none;
+  filter: none;
+}
+
+.cwt-dc-compact.is-style-cards .cwt-dc-compact-item,
+.cwt-view .nav .cwt-dc-compact.is-style-cards .cwt-dc-compact-item,
+.cwt-dc-fc-host .cwt-dc-compact.is-style-cards .cwt-dc-compact-item {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  max-width: 100%;
+  padding: 4px 7px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background-color: var(--background-primary);
+  background-image: none;
+  box-shadow: var(--shadow-s);
+  line-height: 1.25;
+}
+
+.cwt-dc-compact.is-style-cards .cwt-dc-compact-item:hover,
+.cwt-view .nav .cwt-dc-compact.is-style-cards .cwt-dc-compact-item:hover,
+.cwt-dc-fc-host .cwt-dc-compact.is-style-cards .cwt-dc-compact-item:hover {
+  background-color: var(--background-secondary);
+  box-shadow: var(--shadow-s);
+  filter: none;
+}
+
+.cwt-dc-compact.is-style-cards .cwt-dc-compact-label {
+  max-width: min(120px, 100%);
+}
 
 .cwt-view .nav .cwt-dc-compact {
   flex: 0 0 auto;
@@ -1820,6 +1880,7 @@
 .cwt-dc-row .cwt-dc-compact {
   width: 100%;
   max-width: 100%;
+  flex-wrap: wrap;
 }
 
 .cwt-dc-fc-host {
@@ -2177,7 +2238,20 @@
 }
 
 .cwt-dc-editor .cwt-dc-emoji-field {
-  flex: 0 1 16rem;
+  flex: 0 0 auto;
+  width: auto;
+  max-width: 100%;
+  margin-left: auto;
+}
+
+.cwt-dc-editor .cwt-dc-emoji-field .cwt-dc-emoji-input {
+  flex: 0 0 46px;
+  width: 46px;
+  min-width: 46px;
+  max-width: 46px;
+  padding-left: 4px;
+  padding-right: 4px;
+  text-align: center;
 }
 
 .cwt-dc-emoji-btn {
@@ -2338,11 +2412,17 @@
 
 .is-phone .cwt-dc-editor .cwt-dc-field-group,
 .is-phone .cwt-date-field.cwt-dc-field-group,
-.is-phone .cwt-dc-editor .cwt-dc-emoji-field,
 .is-phone .cwt-dc-editor .search-input-container {
   width: 100%;
   flex: 1 1 100%;
   max-width: 100%;
+}
+
+.is-phone .cwt-dc-editor .cwt-dc-emoji-field {
+  width: auto;
+  flex: 0 0 auto;
+  max-width: none;
+  margin-left: auto;
 }
 
 .is-phone .cwt-dc-editor .cwt-dc-palette {
@@ -2360,11 +2440,16 @@
   }
   .cwt-dc-field-group,
   .cwt-date-field.cwt-dc-field-group,
-  .cwt-dc-editor .cwt-dc-emoji-field,
   .cwt-dc-editor .search-input-container {
     width: 100%;
     flex: 1 1 100%;
     max-width: 100%;
+  }
+  .cwt-dc-editor .cwt-dc-emoji-field {
+    width: auto;
+    flex: 0 0 auto;
+    max-width: none;
+    margin-left: auto;
   }
   .cwt-dc-editor .cwt-dc-palette {
     justify-content: flex-start;

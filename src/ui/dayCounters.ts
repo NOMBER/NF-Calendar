@@ -1,7 +1,10 @@
 import { getLanguage, t } from "src/core/i18n";
 import {
-  formatCompactSignedDays,
+  counterLabelParts,
+  effectiveCounterAlign,
+  effectiveCounterStyle,
   formatCounterCompact,
+  formatWidgetCounterValue,
   isAutoArchived,
   reorderSlots,
   resolveCounter,
@@ -53,25 +56,36 @@ export class DayCountersWidget {
     this.compactEl.empty();
   }
 
-  /** Rebuild compact values (plain text, no frames/backgrounds). */
+  /** Rebuild compact values with current style, alignment, labels and time format. */
   update(): boolean {
     const dc = this.plugin.options.dayCounters;
     const today = get(counterToday);
     const lang = getLanguage();
     this.compactEl.empty();
-    this.compactEl.removeClass("is-align-left");
-    this.compactEl.removeClass("is-align-center");
-    this.compactEl.removeClass("is-align-right");
+    for (const cls of [
+      "is-align-left",
+      "is-align-center",
+      "is-align-right",
+      "is-style-minimal",
+      "is-style-chips",
+      "is-style-cards",
+    ]) {
+      this.compactEl.removeClass(cls);
+    }
     const active = hasVisibleCounterSlots(dc, today, this.variant);
     this.compactEl.toggleClass("is-visible", active);
     if (!active) {
       this.compactEl.remove();
       return false;
     }
-    this.compactEl.addClass(`is-align-${dc.align}`);
+    const style = effectiveCounterStyle(dc);
+    const align = effectiveCounterAlign(dc);
+    this.compactEl.addClass(`is-style-${style}`);
+    this.compactEl.addClass(`is-align-${align}`);
+    this.compactEl.setAttr("data-style", style);
     const entries = slotEvents(dc, today);
     for (const { slot, event } of entries) {
-      this.renderCompactItem(this.compactEl, slot, event, today, lang);
+      this.renderCompactItem(this.compactEl, slot, event, dc, today, lang);
     }
     return true;
   }
@@ -80,6 +94,7 @@ export class DayCountersWidget {
     parent: HTMLElement,
     slot: number,
     event: CounterEvent,
+    dc: IDayCountersSettings,
     today: string,
     lang: "en" | "ru",
   ): void {
@@ -99,14 +114,16 @@ export class DayCountersWidget {
     if (event.color) {
       setColorAttr(item, "data-cwt-color", event.color);
     }
-    if (event.emoji) {
-      item.createSpan({ cls: "cwt-dc-compact-emoji", text: event.emoji });
-    } else {
-      item.createSpan({ cls: "cwt-dc-compact-label", text: event.title });
+    const label = counterLabelParts(event, dc.labelFormat);
+    if (label.emoji) {
+      item.createSpan({ cls: "cwt-dc-compact-emoji", text: label.emoji });
+    }
+    if (label.title) {
+      item.createSpan({ cls: "cwt-dc-compact-label", text: label.title });
     }
     item.createSpan({
       cls: "cwt-dc-compact-value",
-      text: formatCompactSignedDays(resolved, lang),
+      text: formatWidgetCounterValue(resolved, event.displayFormat, dc.timeFormat, lang),
     });
     const openMenu = () => this.openCounterMenu(item, slot, event, today);
     item.addEventListener("click", (e) => {

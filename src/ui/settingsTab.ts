@@ -80,6 +80,10 @@ import type { IMirrorSyncResult } from "src/io/counterBackup";
 import { counterBackupStatus, counterToday } from "src/ui/counterState";
 import { ConfirmationModal } from "src/ui/modals/confirm";
 import { SETTINGS_NAV_GROUPS, scrollSettingsTo } from "./settingsNav";
+import {
+  visibleSlotCountFor,
+  widgetSettingsCapabilities,
+} from "./dayCountersSettings";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -1317,7 +1321,7 @@ export class CalendarSettingsTab extends PluginSettingTab {
 
     const toggle = (
       name: I18nKey,
-      key: "showInSidebar" | "showInFullCalendar" | "collapsed" | "collapsedFull",
+      key: "showInSidebar" | "showInFullCalendar",
       desc = false,
     ) => {
       const setting = new Setting(this.containerEl)
@@ -1333,14 +1337,61 @@ export class CalendarSettingsTab extends PluginSettingTab {
     };
     toggle("settings.dcShowSidebar", "showInSidebar", true);
     toggle("settings.dcShowFull", "showInFullCalendar");
-    toggle("settings.dcCollapsed", "collapsed");
-    toggle("settings.dcCollapsedFull", "collapsedFull");
+
+    const placement = dc().widgetPlacement;
+    const capabilities = widgetSettingsCapabilities(placement);
+    const visibleSlots = visibleSlotCountFor(placement, dc().slotCount);
+
+    new Setting(this.containerEl)
+      .setName(t("settings.dcPlacement"))
+      .setDesc(t("settings.dcPlacementDesc"))
+      .addDropdown((d) => {
+        for (const p of COUNTER_WIDGET_PLACEMENTS) {
+          d.addOption(p, t(`placement.${p}` as I18nKey));
+        }
+        d.setValue(placement);
+        d.onChange((v) =>
+          launch(() =>
+            this.counterWrite(
+              (s) => ({
+                ...s,
+                widgetPlacement: COUNTER_WIDGET_PLACEMENTS.includes(v as CounterWidgetPlacement)
+                  ? (v as CounterWidgetPlacement)
+                  : s.widgetPlacement,
+              }),
+              true,
+            ),
+          ),
+        );
+      });
+
+    new Setting(this.containerEl)
+      .setName(t("settings.dcAlign"))
+      .setDesc(capabilities.alignEditable ? "" : t("settings.dcAlignAutoDesc"))
+      .addDropdown((d) => {
+        for (const a of COUNTER_ALIGNS) d.addOption(a, t(`align.${a}` as I18nKey));
+        d.setValue(dc().align);
+        d.setDisabled(!capabilities.alignEditable);
+        d.onChange((v) =>
+          launch(() =>
+            this.counterWrite((s) => ({
+              ...s,
+              align: COUNTER_ALIGNS.includes(v as (typeof COUNTER_ALIGNS)[number])
+                ? (v as (typeof COUNTER_ALIGNS)[number])
+                : s.align,
+            })),
+          ),
+        );
+      });
 
     new Setting(this.containerEl)
       .setName(t("settings.dcSlots"))
+      .setDesc(t("settings.dcSlotsDesc"))
       .addDropdown((d) => {
-        for (let n = 1; n <= 3; n++) d.addOption(String(n), String(n));
-        d.setValue(String(dc().slotCount));
+        for (let n = 1; n <= capabilities.visibleSlotLimit; n++) {
+          d.addOption(String(n), String(n));
+        }
+        d.setValue(String(visibleSlots));
         d.onChange((v) =>
           launch(() => this.counterWrite((s) => setSlotCount(s, Number(v)), true)),
         );
@@ -1350,7 +1401,7 @@ export class CalendarSettingsTab extends PluginSettingTab {
     const activeEvents = orderedCounters(dc().events).filter(
       (ev) => !ev.archived && !isAutoArchived(ev, today),
     );
-    for (let i = 0; i < dc().slotCount; i++) {
+    for (let i = 0; i < visibleSlots; i++) {
       new Setting(this.containerEl)
         .setName(t("settings.dcSlotN", { n: i + 1 }))
         .addDropdown((d) => {
@@ -1366,38 +1417,25 @@ export class CalendarSettingsTab extends PluginSettingTab {
         });
     }
 
-    new Setting(this.containerEl)
-      .setName(t("settings.dcAlign"))
-      .addDropdown((d) => {
-        for (const a of COUNTER_ALIGNS) d.addOption(a, t(`align.${a}` as I18nKey));
-        d.setValue(dc().align);
-        d.onChange((v) =>
-          launch(() =>
-            this.counterWrite((s) => ({
-              ...s,
-              align: COUNTER_ALIGNS.includes(v as (typeof COUNTER_ALIGNS)[number])
-                ? (v as (typeof COUNTER_ALIGNS)[number])
-                : s.align,
-            })),
-          ),
-        );
-      });
-    new Setting(this.containerEl)
-      .setName(t("settings.dcStyle"))
-      .addDropdown((d) => {
-        for (const s of COUNTER_STYLES) d.addOption(s, t(`style.${s}` as I18nKey));
-        d.setValue(dc().style);
-        d.onChange((v) =>
-          launch(() =>
-            this.counterWrite((s) => ({
-              ...s,
-              style: COUNTER_STYLES.includes(v as (typeof COUNTER_STYLES)[number])
-                ? (v as (typeof COUNTER_STYLES)[number])
-                : s.style,
-            })),
-          ),
-        );
-      });
+    if (capabilities.showStyle) {
+      new Setting(this.containerEl)
+        .setName(t("settings.dcStyle"))
+        .addDropdown((d) => {
+          for (const s of COUNTER_STYLES) d.addOption(s, t(`style.${s}` as I18nKey));
+          d.setValue(dc().style);
+          d.onChange((v) =>
+            launch(() =>
+              this.counterWrite((s) => ({
+                ...s,
+                style: COUNTER_STYLES.includes(v as (typeof COUNTER_STYLES)[number])
+                  ? (v as (typeof COUNTER_STYLES)[number])
+                  : s.style,
+              })),
+            ),
+          );
+        });
+    }
+
     new Setting(this.containerEl)
       .setName(t("settings.dcLabelFormat"))
       .addDropdown((d) => {
@@ -1416,6 +1454,7 @@ export class CalendarSettingsTab extends PluginSettingTab {
           ),
         );
       });
+
     new Setting(this.containerEl)
       .setName(t("settings.dcTimeFormat"))
       .addDropdown((d) => {
@@ -1430,25 +1469,6 @@ export class CalendarSettingsTab extends PluginSettingTab {
               timeFormat: COUNTER_TIME_FORMATS.includes(v as (typeof COUNTER_TIME_FORMATS)[number])
                 ? (v as (typeof COUNTER_TIME_FORMATS)[number])
                 : s.timeFormat,
-            })),
-          ),
-        );
-      });
-    new Setting(this.containerEl)
-      .setName(t("settings.dcPlacement"))
-      .setDesc(t("settings.dcPlacementDesc"))
-      .addDropdown((d) => {
-        for (const p of COUNTER_WIDGET_PLACEMENTS) {
-          d.addOption(p, t(`placement.${p}` as I18nKey));
-        }
-        d.setValue(dc().widgetPlacement);
-        d.onChange((v) =>
-          launch(() =>
-            this.counterWrite((s) => ({
-              ...s,
-              widgetPlacement: COUNTER_WIDGET_PLACEMENTS.includes(v as CounterWidgetPlacement)
-                ? (v as CounterWidgetPlacement)
-                : s.widgetPlacement,
             })),
           ),
         );

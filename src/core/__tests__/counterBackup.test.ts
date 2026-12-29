@@ -349,7 +349,7 @@ describe("restore preview and strategies", () => {
       }),
     );
     const res = applyCounterRestore(current, backup, "merge", "2026-12-29");
-    expect(res.settings.slots).toEqual(["cur", "c1", "u1"]);
+    expect(res.settings.slots).toEqual(["cur", "c1", "u1", null, null]);
   });
 
   it("preferIncoming replaces conflicting events; replace swaps catalog and stores preRestore", () => {
@@ -378,13 +378,49 @@ describe("restore preview and strategies", () => {
     expect(replaced.preRestore?.events.map((e) => e.title)).toEqual(["Current"]);
   });
 
+  it("restores five slots, preserves hidden Auto assignments and accepts legacy 3-slot snapshots", () => {
+    const fiveEvents = Array.from({ length: 5 }, (_, i) =>
+      countdown({ id: `s${i + 1}`, title: `Slot ${i + 1}`, repeat: "none", order: i }),
+    );
+    const settings = sanitizeDayCounters({
+      events: fiveEvents,
+      slotCount: 5,
+      slots: ["s1", "s2", "s3", "s4", "s5"],
+      widgetPlacement: "above",
+      showInSidebar: true,
+    });
+    const snap = buildCounterSnapshot(settings);
+    expect(snap.slots).toEqual(["s1", "s2", "s3", "s4", "s5"]);
+    const block = renderCounterBackupBlock(snap, { lang: "en", resolveDaily });
+    expect(block).toContain("slot 5");
+    const extracted = extractCounterBackup(block);
+    expect(extracted.snapshot?.slots).toEqual(["s1", "s2", "s3", "s4", "s5"]);
+    const restored = applyCounterRestore(settings, extracted.snapshot!, "replace", "2026-12-29");
+    expect(restored.settings.slots).toEqual(["s1", "s2", "s3", "s4", "s5"]);
+    expect(restored.settings.slotCount).toBe(5);
+
+    // Legacy snapshot with three slots still validates and pads to five.
+    const legacy = {
+      ...snap,
+      events: snap.events.slice(0, 3),
+      slotCount: 3,
+      slots: ["s1", "s2", "s3"],
+    };
+    const checked = validateCounterSnapshot(legacy);
+    expect(checked.ok).toBe(true);
+    if (checked.ok) {
+      expect(checked.snapshot.slots).toEqual(["s1", "s2", "s3", null, null]);
+      expect(checked.snapshot.slotCount).toBe(3);
+    }
+  });
+
   it("restore into empty settings does not create unsupported slot references", () => {
     const current = defaultDayCountersSettings();
     const backup = buildCounterSnapshot(
       settingsWith([countdown({ id: "c1" }), countup({ id: "u1" })]),
     );
     const res = applyCounterRestore(current, backup, "replace", "2026-12-29");
-    expect(res.settings.slots).toEqual(["c1", "u1", null]);
+    expect(res.settings.slots).toEqual(["c1", "u1", null, null, null]);
     expect(res.settings.events).toHaveLength(2);
   });
 });

@@ -264,10 +264,10 @@ function baseDc() {
     showInSidebar: true,
     showInFullCalendar: true,
     slotCount: 2,
-    slots: ["c1", "u1", null],
+    slots: ["c1", "u1", null, null, null],
     align: "center",
-    style: "chips",
-    labelFormat: "emoji-title",
+    style: "minimal",
+    labelFormat: "emoji",
     timeFormat: "days",
     events: [
       {
@@ -304,6 +304,9 @@ describe("DayCountersWidget DOM", () => {
     expect(items[1].textContent).toBe("💎+5d");
     expect(items[1].getAttribute("data-cwt-color")).toBe("#aabbcc");
     expect(items[0].getAttribute("aria-haspopup")).toBe("menu");
+    expect(w.compactEl.classList.contains("is-style-minimal")).toBe(true);
+    expect(w.compactEl.getAttribute("data-style")).toBe("minimal");
+    expect(w.compactEl.classList.contains("is-align-left")).toBe(true);
     expect(w.compactEl.querySelector('[data-icon="hourglass"]')).toBeNull();
     expect(w.compactEl.querySelector(".cwt-dc-disclosure")).toBeNull();
     expect(w.compactEl.querySelector(".cwt-dc-slot")).toBeNull();
@@ -362,7 +365,7 @@ describe("DayCountersWidget DOM", () => {
   it("shows no reorder actions for one counter and opens a compact menu on click", async () => {
     const dc = baseDc();
     dc.slotCount = 1;
-    dc.slots = ["c1", null, null];
+    dc.slots = ["c1", null, null, null, null];
     const p = makePlugin(dc);
     const w = widget(p);
     w.update();
@@ -511,7 +514,7 @@ describe("DayCountersWidget DOM", () => {
       e.id === "c1" ? { ...e, title: "Семья", emoji: "👨‍👩‍👧‍👦", color: "red" } : e,
     );
     for (const align of ["left", "center", "right"] as const) {
-      const p = makePlugin({ ...base, align });
+      const p = makePlugin({ ...base, widgetPlacement: "above", align });
       const w = widget(p);
       w.update();
       expect(w.compactEl.classList.contains(`is-align-${align}`)).toBe(true);
@@ -520,6 +523,11 @@ describe("DayCountersWidget DOM", () => {
       expect(items[0].getAttribute("data-cwt-color")).toBe("red");
       expect(items[0].querySelector(".cwt-dc-compact-emoji")?.textContent).toBe("👨‍👩‍👧‍👦");
     }
+    // Auto always follows the header alignment (left), even if stored align differs.
+    const auto = widget(makePlugin({ ...base, widgetPlacement: "auto", align: "right" }));
+    auto.update();
+    expect(auto.compactEl.classList.contains("is-align-left")).toBe(true);
+    expect(auto.compactEl.classList.contains("is-align-right")).toBe(false);
   });
 
   it("handles long fallback titles and large signed values without replacing values with counts", () => {
@@ -571,6 +579,192 @@ describe("DayCountersWidget DOM", () => {
     expect(host.childElementCount).toBe(0);
     expect(w.compactEl.classList.contains("is-visible")).toBe(false);
     host.remove();
+  });
+
+  it("renders Emoji only, Emoji + title and Title only labels with fallback", () => {
+    const p = makePlugin({ ...baseDc(), labelFormat: "emoji" });
+    const w = widget(p);
+    w.update();
+    let first = w.compactEl.querySelectorAll<HTMLElement>(".cwt-dc-compact-item")[0];
+    expect(first.querySelector(".cwt-dc-compact-emoji")?.textContent).toBe("🎄");
+    expect(first.querySelector(".cwt-dc-compact-label")).toBeNull();
+    expect(first.textContent).toBe("🎄−1d");
+
+    p.options.dayCounters = { ...p.options.dayCounters, labelFormat: "emoji-title" };
+    w.update();
+    first = w.compactEl.querySelectorAll<HTMLElement>(".cwt-dc-compact-item")[0];
+    expect(first.querySelector(".cwt-dc-compact-emoji")?.textContent).toBe("🎄");
+    expect(first.querySelector(".cwt-dc-compact-label")?.textContent).toBe("Новый год");
+    expect(first.textContent).toBe("🎄Новый год−1d");
+
+    p.options.dayCounters = { ...p.options.dayCounters, labelFormat: "title" };
+    w.update();
+    first = w.compactEl.querySelectorAll<HTMLElement>(".cwt-dc-compact-item")[0];
+    expect(first.querySelector(".cwt-dc-compact-emoji")).toBeNull();
+    expect(first.querySelector(".cwt-dc-compact-label")?.textContent).toBe("Новый год");
+    expect(first.textContent).toBe("Новый год−1d");
+
+    // Emoji-only falls back to the title when the event has no emoji.
+    p.options.dayCounters = {
+      ...p.options.dayCounters,
+      labelFormat: "emoji",
+      events: p.options.dayCounters.events.map((e) =>
+        e.id === "c1" ? { ...e, emoji: "" } : e,
+      ),
+    };
+    w.update();
+    first = w.compactEl.querySelectorAll<HTMLElement>(".cwt-dc-compact-item")[0];
+    expect(first.querySelector(".cwt-dc-compact-emoji")).toBeNull();
+    expect(first.querySelector(".cwt-dc-compact-label")?.textContent).toBe("Новый год");
+    expect(first.textContent).toBe("Новый год−1d");
+  });
+
+  it("applies Minimal / Chips / Cards styles by placement (Auto always Minimal)", () => {
+    for (const style of ["minimal", "chips", "cards"] as const) {
+      const auto = widget(makePlugin({ ...baseDc(), style, widgetPlacement: "auto" }));
+      auto.update();
+      expect(auto.compactEl.classList.contains("is-style-minimal")).toBe(true);
+      expect(auto.compactEl.getAttribute("data-style")).toBe("minimal");
+      expect(auto.compactEl.classList.contains(`is-style-${style}`)).toBe(style === "minimal");
+      for (const placement of ["above", "below"] as const) {
+        const p = makePlugin({ ...baseDc(), style, widgetPlacement: placement });
+        const w = widget(p);
+        w.update();
+        expect(w.compactEl.classList.contains(`is-style-${style}`)).toBe(true);
+        expect(w.compactEl.getAttribute("data-style")).toBe(style);
+        expect(w.compactEl.classList.contains("is-style-minimal")).toBe(style === "minimal");
+      }
+    }
+  });
+
+  it("applies Time format (days vs expanded) and per-event display format immediately", () => {
+    const p = makePlugin(baseDc());
+    const w = widget(p);
+    w.update();
+    let values = Array.from(w.compactEl.querySelectorAll(".cwt-dc-compact-value")).map(
+      (el) => el.textContent,
+    );
+    expect(values).toEqual(["−1d", "+5d"]);
+
+    p.options.dayCounters = { ...p.options.dayCounters, timeFormat: "expanded" };
+    w.update();
+    values = Array.from(w.compactEl.querySelectorAll(".cwt-dc-compact-value")).map(
+      (el) => el.textContent,
+    );
+    expect(values[0]).toContain("1 day");
+    expect(values[0]).toContain("2026-05-11");
+    expect(values[1]).toContain("5 days");
+    expect(values[1]).not.toBe("+5d");
+
+    // Per-event override (days) wins over global expanded and vice versa.
+    p.options.dayCounters = {
+      ...p.options.dayCounters,
+      timeFormat: "days",
+      events: p.options.dayCounters.events.map((e) =>
+        e.id === "c1" ? { ...e, displayFormat: "expanded" } : e,
+      ),
+    };
+    w.update();
+    values = Array.from(w.compactEl.querySelectorAll(".cwt-dc-compact-value")).map(
+      (el) => el.textContent,
+    );
+    expect(values[0]).toContain("2026-05-11");
+    expect(values[1]).toBe("+5d");
+  });
+
+  it("shows 3 slots in Auto and all 5 in Above/Below without losing hidden assignments", () => {
+    const base = baseDc();
+    const events = [
+      ...base.events,
+      { kind: "countdown" as const, id: "c2", title: "Третий", date: "2026-05-12", emoji: "🔥", order: 2 },
+      { kind: "countup" as const, id: "u2", title: "Четвёртый", date: "2026-05-04", emoji: "🌊", order: 3 },
+      { kind: "countdown" as const, id: "c3", title: "Пятый", date: "2026-05-13", emoji: "⭐", order: 4 },
+    ];
+    const dc = sanitizeDayCounters({
+      ...base,
+      events,
+      slotCount: 5,
+      slots: ["c1", "u1", "c2", "u2", "c3"],
+      widgetPlacement: "auto",
+    });
+    const p = makePlugin(dc);
+    const w = widget(p);
+    w.update();
+    expect(w.compactEl.querySelectorAll(".cwt-dc-compact-item")).toHaveLength(3);
+    expect(
+      Array.from(w.compactEl.querySelectorAll(".cwt-dc-compact-item")).map((el) =>
+        el.getAttribute("data-slot"),
+      ),
+    ).toEqual(["0", "1", "2"]);
+
+    p.options.dayCounters = { ...dc, widgetPlacement: "below" };
+    w.update();
+    expect(w.compactEl.querySelectorAll(".cwt-dc-compact-item")).toHaveLength(5);
+    expect(
+      Array.from(w.compactEl.querySelectorAll(".cwt-dc-compact-item")).map((el) =>
+        el.getAttribute("data-id"),
+      ),
+    ).toEqual(["c1", "u1", "c2", "u2", "c3"]);
+
+    p.options.dayCounters = { ...dc, widgetPlacement: "auto" };
+    w.update();
+    expect(w.compactEl.querySelectorAll(".cwt-dc-compact-item")).toHaveLength(3);
+    // Hidden assignments survived the round-trip.
+    expect(p.options.dayCounters.slots).toEqual(["c1", "u1", "c2", "u2", "c3"]);
+
+    p.options.dayCounters = { ...dc, widgetPlacement: "above" };
+    w.update();
+    expect(w.compactEl.querySelectorAll(".cwt-dc-compact-item")).toHaveLength(5);
+
+    // Full calendar also follows the Auto cap (3 visible), and shows all 5 above/below.
+    p.options.dayCounters = dc;
+    const full = widget(p, "full");
+    full.update();
+    expect(full.compactEl.querySelectorAll(".cwt-dc-compact-item")).toHaveLength(3);
+    p.options.dayCounters = { ...dc, widgetPlacement: "above" };
+    full.update();
+    expect(full.compactEl.querySelectorAll(".cwt-dc-compact-item")).toHaveLength(5);
+  });
+
+  it("reorders 5-slot menu items and hides actions for hidden Auto slots", async () => {
+    const base = baseDc();
+    const dc = sanitizeDayCounters({
+      ...base,
+      events: [
+        ...base.events,
+        { kind: "countdown", id: "c2", title: "Третий", date: "2026-05-12", emoji: "🔥", order: 2 },
+        { kind: "countup", id: "u2", title: "Четвёртый", date: "2026-05-04", emoji: "🌊", order: 3 },
+        { kind: "countdown", id: "c3", title: "Пятый", date: "2026-05-13", emoji: "⭐", order: 4 },
+      ],
+      slotCount: 5,
+      slots: ["c1", "u1", "c2", "u2", "c3"],
+      widgetPlacement: "below",
+    });
+    const p = makePlugin(dc);
+    const w = widget(p);
+    w.update();
+    const items = w.compactEl.querySelectorAll<HTMLButtonElement>(".cwt-dc-compact-item");
+    expect(items).toHaveLength(5);
+    items[4].click();
+    let menu = lastMenu();
+    expect(menuByTitle(menu, t("dc.menu.moveLeft"))?.disabled).toBe(false);
+    expect(menuByTitle(menu, t("dc.menu.moveRight"))?.disabled).toBe(true);
+    menuByTitle(menu, t("dc.menu.moveLeft"))?.onClick?.();
+    await flush();
+    const patch = (p.writeOptions.mock.calls[0][0] as (o: unknown) => unknown)({
+      dayCounters: dc,
+    }) as { dayCounters: { slots: Array<string | null> } };
+    expect(patch.dayCounters.slots).toEqual(["c1", "u1", "c2", "c3", "u2"]);
+    expect(patch.dayCounters.slots).toHaveLength(5);
+
+    // In Auto only 3 visible; third visible has no move-right even though slots 4/5 exist.
+    p.options.dayCounters = { ...dc, widgetPlacement: "auto" };
+    w.update();
+    const autoItems = w.compactEl.querySelectorAll<HTMLButtonElement>(".cwt-dc-compact-item");
+    expect(autoItems).toHaveLength(3);
+    autoItems[2].click();
+    menu = lastMenu();
+    expect(menuByTitle(menu, t("dc.menu.moveRight"))?.disabled).toBe(true);
   });
 });
 describe("sidebar placement (jsdom)", () => {

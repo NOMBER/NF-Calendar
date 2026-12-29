@@ -16,7 +16,7 @@ export type CounterDisplayFormat = "inherit" | "days" | "expanded";
 export type CountdownRepeat = "none" | "monthly" | "yearly" | "weekly" | "everyNDays";
 export type CountdownAfterReach = "archive" | "countup";
 export type CounterAlign = "left" | "center" | "right";
-export type CounterStyle = "chips" | "cards";
+export type CounterStyle = "minimal" | "chips" | "cards";
 export type CounterLabelFormat = "emoji" | "emoji-title" | "title";
 export type CounterTimeFormat = "days" | "expanded";
 export type CounterSort = "manual" | "date" | "days";
@@ -38,7 +38,7 @@ export const COUNTDOWN_REPEATS: readonly CountdownRepeat[] = [
 ];
 export const COUNTDOWN_AFTER_REACH: readonly CountdownAfterReach[] = ["archive", "countup"];
 export const COUNTER_ALIGNS: readonly CounterAlign[] = ["left", "center", "right"];
-export const COUNTER_STYLES: readonly CounterStyle[] = ["chips", "cards"];
+export const COUNTER_STYLES: readonly CounterStyle[] = ["minimal", "chips", "cards"];
 export const COUNTER_LABEL_FORMATS: readonly CounterLabelFormat[] = ["emoji", "emoji-title", "title"];
 export const COUNTER_TIME_FORMATS: readonly CounterTimeFormat[] = ["days", "expanded"];
 export const COUNTER_SORTS: readonly CounterSort[] = ["manual", "date", "days"];
@@ -49,7 +49,9 @@ export const COUNTER_WIDGET_PLACEMENTS: readonly CounterWidgetPlacement[] = [
 ];
 
 export const MAX_COUNTER_EVENTS = 1000;
-export const MAX_SLOTS = 3;
+export const MAX_SLOTS = 5;
+/** Auto/sidebar-header placement shows at most the first three slots. */
+export const AUTO_VISIBLE_SLOTS = 3;
 export const MAX_COUNTER_TITLE = 200;
 export const MAX_COUNTER_EMOJI = 16;
 export const MAX_REPEAT_EVERY = 3660;
@@ -95,7 +97,7 @@ export type CounterEvent = ICountdownEvent | ICountupEvent;
 export interface IDayCountersSettings {
   events: CounterEvent[];
   slotCount: number;
-  /** Always length 3; only slots[0..slotCount-1] are visible. */
+  /** Always length 5; only visible slots (up to 3 in Auto) are displayed. */
   slots: Array<string | null>;
   align: CounterAlign;
   style: CounterStyle;
@@ -120,9 +122,9 @@ export function defaultDayCountersSettings(): IDayCountersSettings {
   return {
     events: [],
     slotCount: 1,
-    slots: [null, null, null],
+    slots: [null, null, null, null, null],
     align: "center",
-    style: "chips",
+    style: "minimal",
     labelFormat: "emoji-title",
     timeFormat: "days",
     widgetPlacement: "auto",
@@ -429,7 +431,7 @@ export function reconcileCounters(
   const slots = settings.slots.slice(0, MAX_SLOTS);
   const seen = new Set<string>();
   let slotsChanged = false;
-  const nextSlots: Array<string | null> = [null, null, null];
+  const nextSlots: Array<string | null> = [null, null, null, null, null];
   for (let i = 0; i < MAX_SLOTS; i++) {
     const id = slots[i] ?? null;
     if (id && ids.has(id) && !seen.has(id)) {
@@ -619,6 +621,23 @@ export function formatCounterFor(
   return effective === "expanded" ? formatCounterExpanded(r, lang) : formatCounterCompact(r, lang);
 }
 
+/**
+ * Widget value formatting: Days keeps the signed compact form (-3d/+5d),
+ * Expanded uses the calendar breakdown / explicit date. A per-event
+ * displayFormat overrides the global Time format setting.
+ */
+export function formatWidgetCounterValue(
+  r: IResolvedCounter,
+  format: CounterDisplayFormat,
+  globalTime: CounterTimeFormat,
+  lang: CounterLang,
+): string {
+  const effective = format === "inherit" ? globalTime : format;
+  return effective === "expanded"
+    ? formatCounterExpanded(r, lang)
+    : formatCompactSignedDays(r, lang);
+}
+
 /** Manager details: total days, full weeks + days, calendar years/months/days. */
 export function formatCounterDetails(r: IResolvedCounter, lang: CounterLang): {
   days: string;
@@ -720,6 +739,22 @@ export function counterLabel(
   if (format === "title") return event.title;
   if (format === "emoji") return event.emoji || event.title;
   return event.emoji ? `${event.emoji} ${event.title}` : event.title;
+}
+
+/** Split label according to labelFormat, keeping emoji/title as separate DOM parts. */
+export function counterLabelParts(
+  event: Pick<CounterEvent, "emoji" | "title">,
+  format: CounterLabelFormat,
+): { emoji: string | null; title: string | null } {
+  if (format === "title") return { emoji: null, title: event.title };
+  if (format === "emoji") {
+    return event.emoji
+      ? { emoji: event.emoji, title: null }
+      : { emoji: null, title: event.title };
+  }
+  return event.emoji
+    ? { emoji: event.emoji, title: event.title }
+    : { emoji: null, title: event.title };
 }
 
 export function newCounterId(): string {
@@ -825,15 +860,43 @@ function sanitizeOrderedEvents(raw: unknown, configDir: string): CounterEvent[] 
   return out.map((x, i) => ({ ...x.ev, order: i }));
 }
 
+/** Normalise slot count into the supported 1..MAX_SLOTS range. */
+export function normalizeSlotCount(value: unknown): number {
+  const raw = typeof value === "number" && Number.isFinite(value) ? Math.round(value) : 1;
+  return Math.min(MAX_SLOTS, Math.max(1, raw));
+}
+
+/** Visible slots: Auto is capped at 3; Above/Below up to 5. */
+export function sidebarVisibleSlotLimit(
+  settings: Pick<IDayCountersSettings, "slotCount" | "widgetPlacement">,
+): number {
+  const count = normalizeSlotCount(settings.slotCount);
+  return settings.widgetPlacement === "auto" ? Math.min(count, AUTO_VISIBLE_SLOTS) : count;
+}
+
+/** Auto always uses the minimal header look; Above/Below use the chosen style. */
+export function effectiveCounterStyle(
+  settings: Pick<IDayCountersSettings, "style" | "widgetPlacement">,
+): CounterStyle {
+  return settings.widgetPlacement === "auto" ? "minimal" : settings.style;
+}
+
+/** Auto alignment is determined by the header; Above/Below use the chosen alignment. */
+export function effectiveCounterAlign(
+  settings: Pick<IDayCountersSettings, "align" | "widgetPlacement">,
+): CounterAlign {
+  return settings.widgetPlacement === "auto" ? "left" : settings.align;
+}
+
 export function sanitizeDayCounters(raw: unknown, configDir = ""): IDayCountersSettings {
   const d = defaultDayCountersSettings();
   if (!isRecord(raw)) return d;
   const events = sanitizeOrderedEvents(raw.events, configDir);
   const activeIds = new Set(events.filter((e) => !e.archived).map((e) => e.id));
   const slotCountRaw = typeof raw.slotCount === "number" ? Math.round(raw.slotCount) : d.slotCount;
-  const slotCount = Math.min(MAX_SLOTS, Math.max(1, Number.isFinite(slotCountRaw) ? slotCountRaw : 1));
+  const slotCount = normalizeSlotCount(Number.isFinite(slotCountRaw) ? slotCountRaw : 1);
   const rawSlots: unknown[] = Array.isArray(raw.slots) ? raw.slots : [];
-  const slots: Array<string | null> = [null, null, null];
+  const slots: Array<string | null> = [null, null, null, null, null];
   const seen = new Set<string>();
   for (let i = 0; i < MAX_SLOTS; i++) {
     const id = rawSlots[i];
@@ -994,11 +1057,17 @@ export function sortCounters(
 export function slotEvents(
   settings: IDayCountersSettings,
   today?: string,
+  maxVisible: number = MAX_SLOTS,
 ): Array<{ slot: number; event: CounterEvent }> {
   const byId = new Map(settings.events.map((e) => [e.id, e]));
   const out: Array<{ slot: number; event: CounterEvent }> = [];
   const seen = new Set<string>();
-  for (let i = 0; i < Math.min(MAX_SLOTS, settings.slotCount); i++) {
+  const cap =
+    typeof maxVisible === "number" && Number.isFinite(maxVisible)
+      ? Math.max(0, Math.round(maxVisible))
+      : MAX_SLOTS;
+  const visible = Math.min(MAX_SLOTS, sidebarVisibleSlotLimit(settings), cap);
+  for (let i = 0; i < visible; i++) {
     const id = settings.slots[i];
     if (!id || seen.has(id)) continue;
     const ev = byId.get(id);
@@ -1016,7 +1085,7 @@ export function assignSlot(
   eventId: string | null,
 ): IDayCountersSettings {
   if (slotIndex < 0 || slotIndex >= MAX_SLOTS) return settings;
-  const slots: Array<string | null> = [null, null, null];
+  const slots: Array<string | null> = [null, null, null, null, null];
   for (let i = 0; i < MAX_SLOTS; i++) {
     slots[i] = settings.slots[i] ?? null;
   }
@@ -1037,9 +1106,14 @@ export function assignSlot(
 }
 
 export function clearEventFromSlots(settings: IDayCountersSettings, eventId: string): IDayCountersSettings {
+  const slots: Array<string | null> = [null, null, null, null, null];
+  for (let i = 0; i < MAX_SLOTS; i++) {
+    const id = settings.slots[i] ?? null;
+    slots[i] = id === eventId ? null : id;
+  }
   return {
     ...settings,
-    slots: settings.slots.map((id) => (id === eventId ? null : id)),
+    slots,
   };
 }
 
@@ -1072,7 +1146,7 @@ export function moveSlot(
 }
 
 export function setSlotCount(settings: IDayCountersSettings, count: number): IDayCountersSettings {
-  const n = Math.min(MAX_SLOTS, Math.max(1, Math.round(Number(count) || 1)));
+  const n = normalizeSlotCount(count);
   const slots = settings.slots.slice(0, MAX_SLOTS);
   while (slots.length < MAX_SLOTS) slots.push(null);
   for (let i = n; i < MAX_SLOTS; i++) {

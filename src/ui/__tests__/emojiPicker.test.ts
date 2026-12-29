@@ -106,6 +106,112 @@ describe("EmojiPicker DOM", () => {
     expect(document.querySelector(".cwt-dc-emoji-pop")).toBeNull();
   });
 
+  it("keeps focus inside a modal container while typing, clearing, pasting and composing search", () => {
+    jest.useFakeTimers();
+    document.body.replaceChildren();
+    const modalContainer = document.createElement("div");
+    modalContainer.className = "modal-container";
+    const modal = document.createElement("div");
+    modal.className = "modal";
+    const fallbackControl = document.createElement("select");
+    modal.append(fallbackControl);
+    const modalAnchor = document.createElement("button");
+    modal.append(modalAnchor);
+    modalContainer.append(modal);
+    document.body.append(modalContainer);
+
+    // Simulate Obsidian's modal focus trap: focus outside the container is
+    // immediately returned to the modal. Before the fix the popup was a body
+    // child, so every click on the search field lost focus to this select.
+    let trapCalls = 0;
+    const trap = (e: FocusEvent) => {
+      const target = e.target as Node | null;
+      if (target && !modalContainer.contains(target)) {
+        trapCalls++;
+        fallbackControl.focus();
+      }
+    };
+    document.addEventListener("focusin", trap, true);
+    const onSelect = jest.fn();
+    const local = new EmojiPicker();
+    try {
+      local.open(modalAnchor, { onSelect });
+      jest.runOnlyPendingTimers();
+      const pop = modalContainer.querySelector<HTMLElement>(".cwt-dc-emoji-pop");
+      expect(pop).not.toBeNull();
+      expect(pop?.parentElement).toBe(modalContainer);
+      expect(document.body.querySelector(":scope > .cwt-dc-emoji-pop")).toBeNull();
+
+      const search = pop!.querySelector<HTMLInputElement>(".cwt-dc-emoji-search")!;
+      expect(document.activeElement).toBe(search);
+      expect(trapCalls).toBe(0);
+
+      // pointerdown/mousedown on the search field must not close or blur it.
+      search.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      search.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      search.focus();
+      expect(document.activeElement).toBe(search);
+      expect(local.isOpen()).toBe(true);
+
+      const type = (value: string) => {
+        search.value = value;
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+
+      // Character-by-character Russian query: same input node keeps focus.
+      for (const partial of ["е", "ел", "елк", "елка"]) {
+        type(partial);
+        expect(document.activeElement).toBe(search);
+        expect(pop!.querySelector(".cwt-dc-emoji-search")).toBe(search);
+        expect(local.isOpen()).toBe(true);
+      }
+      expect(pop!.querySelector('.cwt-dc-emoji-item[data-emoji="🎄"]')).not.toBeNull();
+
+      // English query and paste-like whole value input.
+      type("christmas");
+      expect(document.activeElement).toBe(search);
+      expect(pop!.querySelector('.cwt-dc-emoji-item[data-emoji="🎄"]')).not.toBeNull();
+
+      // No results message does not remove/recreate or blur the input.
+      type("zzzz-no-such-emoji");
+      expect(document.activeElement).toBe(search);
+      expect(pop!.querySelector(".cwt-dc-emoji-empty")?.textContent).toBeTruthy();
+
+      // Clearing restores the category grid and keeps focus.
+      type("");
+      expect(document.activeElement).toBe(search);
+      expect(pop!.querySelectorAll(".cwt-dc-emoji-item").length).toBeGreaterThan(10);
+
+      // Paste of a Russian query, then deletion.
+      type("семья");
+      expect(document.activeElement).toBe(search);
+      expect(pop!.querySelector('.cwt-dc-emoji-item[data-emoji="👨‍👩‍👧‍👦"]')).not.toBeNull();
+      type("семь");
+      expect(document.activeElement).toBe(search);
+
+      // IME composition: intermediate input is deferred until compositionend.
+      search.value = "";
+      search.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+      search.value = "ел";
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(document.activeElement).toBe(search);
+      search.value = "елка";
+      search.dispatchEvent(new Event("compositionend", { bubbles: true }));
+      expect(document.activeElement).toBe(search);
+      expect(pop!.querySelector('.cwt-dc-emoji-item[data-emoji="🎄"]')).not.toBeNull();
+
+      // Choosing the found emoji still works and closes the popup.
+      pop!.querySelector<HTMLButtonElement>('.cwt-dc-emoji-item[data-emoji="🎄"]')!.click();
+      expect(onSelect).toHaveBeenCalledWith("🎄");
+      expect(local.isOpen()).toBe(false);
+      expect(modalContainer.querySelector(".cwt-dc-emoji-pop")).toBeNull();
+    } finally {
+      document.removeEventListener("focusin", trap, true);
+      local.close(false);
+      jest.useRealTimers();
+    }
+  });
+
   it("replaces and removes an emoji, closes on Escape/outside click, and stays local", () => {
     const g = globalThis as unknown as { fetch?: unknown };
     const hadFetch = "fetch" in g;

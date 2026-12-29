@@ -37,7 +37,8 @@ import {
 } from "./dayCountersLayout";
 import type { CounterPlacement } from "./dayCountersLayout";
 import {
-  formatCompactSignedDays,
+  counterLabel,
+  formatWidgetCounterValue,
   resolveCounter,
   slotEvents,
 } from "src/core/dayCounters";
@@ -467,9 +468,14 @@ export default class CalendarView extends ItemView {
     const compactItems = entries.map(({ event }) => {
       const resolved = resolveCounter(event, today);
       return {
-        label: event.emoji || event.title,
-        emojiOnly: !!event.emoji,
-        valueText: formatCompactSignedDays(resolved, lang),
+        label: counterLabel(event, dc.labelFormat),
+        emojiOnly: dc.labelFormat === "emoji" && !!event.emoji,
+        valueText: formatWidgetCounterValue(
+          resolved,
+          event.displayFormat,
+          dc.timeFormat,
+          lang,
+        ),
       };
     });
     const headerTitle = nav?.querySelector<HTMLElement>(".title");

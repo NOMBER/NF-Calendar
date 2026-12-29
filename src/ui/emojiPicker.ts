@@ -50,6 +50,7 @@ export class EmojiPicker {
   private keyHandler: ((e: KeyboardEvent) => void) | null = null;
   private scrollHandler: ((e: Event) => void) | null = null;
   private resizeHandler: (() => void) | null = null;
+  private focusTimer: number | null = null;
 
   isOpen(): boolean {
     return this.pop !== null;
@@ -85,9 +86,23 @@ export class EmojiPicker {
     search.className = "cwt-dc-emoji-search";
     search.placeholder = t("dc.editor.emojiSearch");
     search.setAttribute("aria-label", t("dc.editor.emojiSearch"));
-    search.addEventListener("input", () => {
+    let composing = false;
+    const refreshResults = () => {
       this.query = search.value;
       this.renderGrid();
+    };
+    search.addEventListener("compositionstart", () => {
+      composing = true;
+    });
+    search.addEventListener("input", (e) => {
+      this.query = search.value;
+      // Keep IME composition together; re-render once composition ends.
+      if (composing || (e as InputEvent).isComposing) return;
+      this.renderGrid();
+    });
+    search.addEventListener("compositionend", () => {
+      composing = false;
+      refreshResults();
     });
     head.append(search);
     this.searchEl = search;
@@ -146,11 +161,17 @@ export class EmojiPicker {
     foot.append(remove, closeBtn);
     pop.append(foot);
 
-    doc.body.append(pop);
+    // Obsidian's Modal keeps focus inside its modal container. Rendering the
+    // popup outside that container made the modal focus trap pull focus back to
+    // the editor (e.g. a select) right after clicking the search field.
+    this.resolveHost(anchor).append(pop);
     this.renderTabs();
     this.renderGrid();
     this.position();
-    window.setTimeout(() => search.focus(), 0);
+    this.focusTimer = window.setTimeout(() => {
+      this.focusTimer = null;
+      if (this.pop && this.searchEl === search && search.isConnected) search.focus();
+    }, 0);
 
     this.outsideHandler = (e: Event) => {
       const target = e.target as Node | null;
@@ -178,6 +199,10 @@ export class EmojiPicker {
 
   close(notify = true): void {
     if (!this.pop) return;
+    if (this.focusTimer !== null) {
+      window.clearTimeout(this.focusTimer);
+      this.focusTimer = null;
+    }
     const doc = this.anchor?.ownerDocument ?? this.pop.ownerDocument;
     if (this.outsideHandler) doc.removeEventListener("pointerdown", this.outsideHandler, true);
     if (this.keyHandler) doc.removeEventListener("keydown", this.keyHandler, true);
@@ -197,6 +222,14 @@ export class EmojiPicker {
     this.onSelect = null;
     this.onClose = null;
     notifyClose?.();
+  }
+
+  private resolveHost(anchor: HTMLElement): HTMLElement {
+    const modalContainer = anchor.closest<HTMLElement>(".modal-container");
+    if (modalContainer) return modalContainer;
+    const modal = anchor.closest<HTMLElement>(".modal");
+    if (modal) return modal;
+    return anchor.ownerDocument.body;
   }
 
   private position(): void {

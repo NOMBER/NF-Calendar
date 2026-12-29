@@ -67,7 +67,7 @@ export function buildCounterSnapshot(settings: IDayCountersSettings): ICounterBa
     version: COUNTER_BACKUP_VERSION,
     events,
     slotCount: settings.slotCount,
-    slots: [0, 1, 2].map((i) => settings.slots[i] ?? null),
+    slots: Array.from({ length: MAX_SLOTS }, (_, i) => settings.slots[i] ?? null),
     align: settings.align,
     style: settings.style,
     labelFormat: settings.labelFormat,
@@ -550,7 +550,7 @@ export function applyCounterRestore(
     // Merge keeps current slots, but fills empty slots from the backup when
     // the referenced event exists after merging (no duplicates).
     const activeIds = new Set(events.filter((e) => !e.archived).map((e) => e.id));
-    const slots: Array<string | null> = [null, null, null];
+    const slots: Array<string | null> = [null, null, null, null, null];
     const used = new Set<string>();
     for (let i = 0; i < MAX_SLOTS; i++) {
       const cur = current.slots[i] ?? null;
@@ -579,7 +579,7 @@ export function applyCounterRestore(
     {
       ...base,
       align: COUNTER_ALIGNS.includes(base.align) ? base.align : "center",
-      style: COUNTER_STYLES.includes(base.style) ? base.style : "chips",
+      style: COUNTER_STYLES.includes(base.style) ? base.style : "minimal",
       labelFormat: COUNTER_LABEL_FORMATS.includes(base.labelFormat)
         ? base.labelFormat
         : "emoji-title",
@@ -615,7 +615,7 @@ export function snapshotToDayCountersSettings(
     ...current,
     events: snapshot.events.map((e, i) => ({ ...e, order: i })),
     slotCount: snapshot.slotCount,
-    slots: snapshot.slots.slice(0, MAX_SLOTS),
+    slots: Array.from({ length: MAX_SLOTS }, (_, i) => snapshot.slots[i] ?? null),
     align: snapshot.align,
     style: snapshot.style,
     labelFormat: snapshot.labelFormat,

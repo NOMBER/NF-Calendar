@@ -1,5 +1,8 @@
 import {
+  AUTO_VISIBLE_SLOTS,
+  COUNTER_STYLES,
   COUNTER_WIDGET_PLACEMENTS,
+  MAX_SLOTS,
   addCounterEvent,
   addDaysIso,
   addMonthsClamped,
@@ -10,10 +13,13 @@ import {
   changeCounterKind,
   clearEventFromSlots,
   counterLabel,
+  counterLabelParts,
   countersOfKind,
   defaultDayCountersSettings,
   deleteCounterEvent,
   diffDaysIso,
+  effectiveCounterAlign,
+  effectiveCounterStyle,
   emptyCounterEvent,
   formatCalendarBreakdown,
   formatCompactSignedDays,
@@ -24,6 +30,7 @@ import {
   formatDaysCompact,
   formatDaysLong,
   formatWeeksDays,
+  formatWidgetCounterValue,
   isAutoArchived,
   isValidIsoDate,
   moveCounterOrder,
@@ -40,6 +47,7 @@ import {
   sanitizeCounterEvent,
   sanitizeDayCounters,
   setSlotCount,
+  sidebarVisibleSlotLimit,
   slotEvents,
   sortCounters,
   splitGraphemes,
@@ -202,7 +210,7 @@ describe("countdown states and recurrence", () => {
     expect(first.changed).toBe(true);
     expect(first.settings.events.find((e) => e.id === "old")?.archived).toBe(true);
     expect(first.settings.events.find((e) => e.id === "keep")?.archived).toBe(false);
-    expect(first.settings.slots).toEqual([null, "keep", null]);
+    expect(first.settings.slots).toEqual([null, "keep", null, null, null]);
     const second = reconcileCounters(first.settings, "2026-05-10");
     expect(second.changed).toBe(false);
     expect(second.settings).toBe(first.settings);
@@ -322,7 +330,7 @@ describe("CRUD, direction change, order and slots", () => {
     expect(back).toMatchObject({ kind: "countdown", id: "x", date: "2026-02-03", repeat: "none", afterReach: "archive" });
   });
 
-  it("mixed slots: max 3, no duplicate ids, invalid/archived cleaned, reorder", () => {
+  it("mixed slots: max 5, no duplicate ids, invalid/archived cleaned, reorder", () => {
     let s = defaultDayCountersSettings();
     s = {
       ...s,
@@ -333,24 +341,24 @@ describe("CRUD, direction change, order and slots", () => {
     s = assignSlot(s, 0, "c1");
     s = assignSlot(s, 1, "u1");
     s = assignSlot(s, 2, "c1"); // duplicate moves to slot 3
-    expect(s.slots).toEqual([null, "u1", "c1"]);
+    expect(s.slots).toEqual([null, "u1", "c1", null, null]);
     s = reorderSlots(s, 1, 2);
-    expect(s.slots).toEqual([null, "c1", "u1"]);
+    expect(s.slots).toEqual([null, "c1", "u1", null, null]);
     s = moveSlot(s, 2, -1);
-    expect(s.slots).toEqual([null, "u1", "c1"]);
+    expect(s.slots).toEqual([null, "u1", "c1", null, null]);
     s = assignSlot(s, 0, "c1");
-    expect(s.slots).toEqual(["c1", "u1", null]);
+    expect(s.slots).toEqual(["c1", "u1", null, null, null]);
     expect(slotEvents(s).map((x) => x.event.id)).toEqual(["c1", "u1"]);
     s = clearEventFromSlots(s, "c1");
-    expect(s.slots).toEqual([null, "u1", null]);
+    expect(s.slots).toEqual([null, "u1", null, null, null]);
     s = setSlotCount(s, 1);
-    expect(s.slots).toEqual([null, null, null]);
+    expect(s.slots).toEqual([null, null, null, null, null]);
     const sanitized = sanitizeDayCounters({
       events: [countdown({ id: "c1" }), countup({ id: "u1" })],
       slotCount: 3,
       slots: ["c1", "c1", "missing"],
     });
-    expect(sanitized.slots).toEqual(["c1", null, null]);
+    expect(sanitized.slots).toEqual(["c1", null, null, null, null]);
   });
 
   it("sorting does not mutate saved manual order", () => {
@@ -376,7 +384,7 @@ describe("CRUD, direction change, order and slots", () => {
       slots: ["arch", "act", "up"],
       slotCount: 3,
     });
-    expect(s.slots).toEqual([null, "act", "up"]);
+    expect(s.slots).toEqual([null, "act", "up", null, null]);
     expect(countersOfKind(s, "all", false).map((e) => e.id)).toEqual(["act", "up"]);
     expect(countersOfKind(s, "all", true).map((e) => e.id)).toEqual(["arch"]);
     expect(countersOfKind(s, "countup", false).map((e) => e.id)).toEqual(["up"]);
@@ -465,7 +473,7 @@ describe("sanitising untrusted data.json values", () => {
     expect(s.mirrorPath).toBe("");
     expect(s.mirrorEnabled).toBe(false);
     expect(s.showInSidebar).toBe(false);
-    expect(s.slotCount).toBe(3);
+    expect(s.slotCount).toBe(5);
     expect(s.align).toBe("center");
   });
 });
@@ -593,7 +601,7 @@ describe("v14 -> v15 migration and defaults", () => {
       },
     }).settings.dayCounters;
     expect(damaged.events).toEqual([]);
-    expect(damaged.slots).toEqual([null, null, null]);
+    expect(damaged.slots).toEqual([null, null, null, null, null]);
     expect(damaged.mirrorPath).toBe("");
     expect(damaged.preRestore).toBeNull();
   });
@@ -619,7 +627,11 @@ describe("v14 -> v15 migration and defaults", () => {
       settingsVersion: 14,
       dayCounters: { preRestore: snapshot },
     }).settings.dayCounters.preRestore;
-    expect(kept).toEqual(snapshot);
+    expect(kept).toEqual({
+      ...snapshot,
+      // Old 3-slot snapshots load compatibly and are padded to five slots.
+      slots: ["old", null, null, null, null],
+    });
   });
 });
 
@@ -772,7 +784,7 @@ describe("1.3.1: widget placement, compound emoji and labels", () => {
       },
     }).settings.dayCounters;
     expect(reloaded.events[0].emoji).toBe("👨‍👩‍👧‍👦");
-    expect(reloaded.slots).toEqual(["family", null, null]);
+    expect(reloaded.slots).toEqual(["family", null, null, null, null]);
   });
 
   it("formats labels by labelFormat and falls back to the title without emoji", () => {
@@ -786,6 +798,89 @@ describe("1.3.1: widget placement, compound emoji and labels", () => {
     const compound = countdown({ title: "Семья", emoji: "👨‍👩‍👧‍👦" });
     expect(counterLabel(compound, "emoji")).toBe("👨‍👩‍👧‍👦");
     expect(counterLabel(compound, "emoji-title")).toBe("👨‍👩‍👧‍👦 Семья");
+    expect(counterLabelParts(withEmoji, "emoji")).toEqual({ emoji: "🎄", title: null });
+    expect(counterLabelParts(withEmoji, "emoji-title")).toEqual({
+      emoji: "🎄",
+      title: "Новый год",
+    });
+    expect(counterLabelParts(withEmoji, "title")).toEqual({ emoji: null, title: "Новый год" });
+    expect(counterLabelParts(noEmoji, "emoji")).toEqual({ emoji: null, title: "Запуск" });
+  });
+
+  it("formats widget values from Time format and per-event overrides", () => {
+    const due = resolveCounter(countdown({ date: "2026-05-13" }), "2026-05-10");
+    const up = resolveCounter(countup({ date: "2025-01-01" }), "2026-05-10");
+    // Days keeps the signed compact widget value.
+    expect(formatWidgetCounterValue(due, "inherit", "days", "en")).toBe("−3d");
+    expect(formatWidgetCounterValue(up, "inherit", "days", "en")).toBe("+494d");
+    // Expanded changes the actual representation.
+    expect(formatWidgetCounterValue(due, "inherit", "expanded", "en")).toContain("3 days");
+    expect(formatWidgetCounterValue(due, "inherit", "expanded", "en")).toContain("2026-05-13");
+    expect(formatWidgetCounterValue(up, "inherit", "expanded", "en")).toContain("year");
+    // Per-event displayFormat overrides global setting.
+    expect(formatWidgetCounterValue(due, "days", "expanded", "en")).toBe("−3d");
+    expect(formatWidgetCounterValue(up, "expanded", "days", "en")).toContain("year");
+  });
+
+  it("supports five slots and preserves hidden slots across Auto/Above/Below", () => {
+    expect(MAX_SLOTS).toBe(5);
+    expect(AUTO_VISIBLE_SLOTS).toBe(3);
+    expect(COUNTER_STYLES).toEqual(["minimal", "chips", "cards"]);
+    expect(defaultDayCountersSettings().style).toBe("minimal");
+    const events = Array.from({ length: 5 }, (_, i) =>
+      countdown({ id: `s${i + 1}`, title: `S${i + 1}`, date: "2026-06-01", order: i }),
+    );
+    let s = sanitizeDayCounters({
+      events,
+      slotCount: 5,
+      slots: ["s1", "s2", "s3", "s4", "s5"],
+      widgetPlacement: "above",
+    });
+    expect(s.slots).toEqual(["s1", "s2", "s3", "s4", "s5"]);
+    expect(sidebarVisibleSlotLimit(s)).toBe(5);
+    expect(slotEvents(s, "2026-05-10").map((x) => x.slot)).toEqual([0, 1, 2, 3, 4]);
+    // Switch to Auto: 4th/5th hidden but assignments/order preserved.
+    s = { ...s, widgetPlacement: "auto" };
+    expect(sidebarVisibleSlotLimit(s)).toBe(3);
+    expect(slotEvents(s, "2026-05-10")).toHaveLength(3);
+    expect(s.slots).toEqual(["s1", "s2", "s3", "s4", "s5"]);
+    // Back to Below: all 5 restored in original order.
+    s = { ...s, widgetPlacement: "below" };
+    expect(sidebarVisibleSlotLimit(s)).toBe(5);
+    expect(slotEvents(s, "2026-05-10").map((x) => x.event.id)).toEqual([
+      "s1",
+      "s2",
+      "s3",
+      "s4",
+      "s5",
+    ]);
+    // Reordering/toggling random access over 5 slots keeps hidden data.
+    s = { ...s, widgetPlacement: "auto" };
+    s = reorderSlots(s, 0, 2);
+    expect(s.slots).toEqual(["s3", "s2", "s1", "s4", "s5"]);
+    s = assignSlot(s, 4, "s1");
+    expect(s.slots).toEqual(["s3", "s2", null, "s4", "s1"]);
+    s = clearEventFromSlots(s, "s1");
+    expect(s.slots).toEqual(["s3", "s2", null, "s4", null]);
+    // Sanitising old 3-slot settings loads compatibly into five slots.
+    const old = sanitizeDayCounters({
+      events,
+      slotCount: 3,
+      slots: ["s1", "s2", "s3"],
+    });
+    expect(old.slots).toEqual(["s1", "s2", "s3", null, null]);
+    expect(old.slotCount).toBe(3);
+  });
+
+  it("applies effective style and alignment by placement", () => {
+    const base = defaultDayCountersSettings();
+    expect(effectiveCounterStyle({ style: "cards", widgetPlacement: "auto" })).toBe("minimal");
+    expect(effectiveCounterStyle({ style: "cards", widgetPlacement: "above" })).toBe("cards");
+    expect(effectiveCounterStyle({ style: "minimal", widgetPlacement: "below" })).toBe("minimal");
+    expect(effectiveCounterAlign({ align: "right", widgetPlacement: "auto" })).toBe("left");
+    expect(effectiveCounterAlign({ align: "right", widgetPlacement: "above" })).toBe("right");
+    expect(effectiveCounterAlign({ align: "center", widgetPlacement: "below" })).toBe("center");
+    expect(base.widgetPlacement).toBe("auto");
   });
 });
 
