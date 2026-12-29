@@ -567,6 +567,18 @@ export function formatCounterCompact(r: IResolvedCounter, lang: CounterLang): st
   return formatDaysCompact(r.days, lang);
 }
 
+/**
+ * Persistent compact header value: signed calendar days with localized d/д.
+ * Countdown = minus, countup = plus; zero is shown as plain 0 (never -0/+0).
+ */
+export function formatCompactSignedDays(r: IResolvedCounter, lang: CounterLang): string {
+  if (r.status === "archived") return lang === "ru" ? "архив" : "archive";
+  const n = Math.max(0, Math.trunc(r.days));
+  const unit = lang === "ru" ? " д" : "d";
+  if (n === 0) return `0${unit}`;
+  return r.direction === "countdown" ? `−${n}${unit}` : `+${n}${unit}`;
+}
+
 export function formatCounterExpanded(r: IResolvedCounter, lang: CounterLang): string {
   if (r.status === "archived") return formatCounterCompact(r, lang);
   if (r.direction === "countdown") {

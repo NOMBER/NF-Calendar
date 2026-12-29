@@ -16,6 +16,7 @@ import {
   diffDaysIso,
   emptyCounterEvent,
   formatCalendarBreakdown,
+  formatCompactSignedDays,
   formatCounterCompact,
   formatCounterDetails,
   formatCounterExpanded,
@@ -656,6 +657,47 @@ describe("linked note and mirror path rename", () => {
     });
     expect(kept.events).toHaveLength(1);
     expect(kept.events[0].notePath).toBe("Deleted/Note.md");
+  });
+});
+
+describe("1.3.3: signed compact day values", () => {
+  it("formats mixed countdown/countup values with minus/plus, d/д and no signed zero", () => {
+    const today = "2026-05-10";
+    const cdFuture = resolveCounter(countdown({ date: "2026-05-13" }), today);
+    const cdToday = resolveCounter(countdown({ date: "2026-05-10" }), today);
+    const cdRepeatToday = resolveCounter(
+      countdown({ date: "2020-05-10", repeat: "yearly" }),
+      today,
+    );
+    const upPast = resolveCounter(countup({ date: "2025-01-01" }), today);
+    const upToday = resolveCounter(countup({ date: "2026-05-10" }), today);
+    const upFuture = resolveCounter(countup({ date: "2026-05-15" }), today);
+    const passedToCountup = resolveCounter(
+      countdown({ date: "2026-05-07", afterReach: "countup" }),
+      today,
+    );
+    expect(formatCompactSignedDays(cdFuture, "en")).toBe("−3d");
+    expect(formatCompactSignedDays(cdFuture, "ru")).toBe("−3 д");
+    expect(formatCompactSignedDays(cdToday, "en")).toBe("0d");
+    expect(formatCompactSignedDays(cdToday, "ru")).toBe("0 д");
+    expect(formatCompactSignedDays(cdRepeatToday, "en")).toBe("0d");
+    expect(formatCompactSignedDays(upPast, "en")).toBe("+494d");
+    expect(formatCompactSignedDays(upPast, "ru")).toBe("+494 д");
+    expect(formatCompactSignedDays(upToday, "en")).toBe("0d");
+    expect(formatCompactSignedDays(upToday, "ru")).toBe("0 д");
+    expect(formatCompactSignedDays(upFuture, "en")).toBe("+5d");
+    expect(formatCompactSignedDays(passedToCountup, "en")).toBe("+3d");
+    expect(formatCompactSignedDays(passedToCountup, "ru")).toBe("+3 д");
+    expect(formatCompactSignedDays(cdFuture, "en")).not.toContain("-");
+    expect(formatCompactSignedDays(upPast, "en")).not.toContain("+0");
+  });
+
+  it("keeps large intervals intact (no abbreviation or rounding)", () => {
+    const r = resolveCounter(countup({ date: "2000-01-01" }), "2026-05-10");
+    expect(formatCompactSignedDays(r, "en")).toMatch(/^\+\d{4,}d$/);
+    expect(formatCompactSignedDays(r, "ru")).toMatch(/^\+\d{4,} д$/);
+    const zeroArchive = resolveCounter(countdown({ date: "2020-01-01" }), "2026-05-10");
+    expect(formatCompactSignedDays(zeroArchive, "en")).toBe("archive");
   });
 });
 

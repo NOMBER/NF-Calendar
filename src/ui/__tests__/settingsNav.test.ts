@@ -102,13 +102,21 @@ describe("settings nav groups and scroll container", () => {
     );
     expect(viewSource).not.toContain("calendarEl.append(row)");
 
-    // 1.3.2: stable compact toggle with 2-4px gap, overlay arrows, single tooltip.
-    const navToggleBlock =
-      /\.cwt-view\s+\.nav\s+\.cwt-dc-toggle\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
-    const margin = /margin-left:\s*(\d+)px/.exec(navToggleBlock);
+    // 1.3.2/1.3.3: compact values styling, gap ~8px, overlay arrows, single tooltip.
+    const navCompactBlock =
+      /\.cwt-view\s+\.nav\s+\.cwt-dc-compact\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
+    const margin = /margin-left:\s*(\d+)px/.exec(navCompactBlock);
     expect(margin).not.toBeNull();
-    expect(Number(margin?.[1])).toBeGreaterThanOrEqual(2);
-    expect(Number(margin?.[1])).toBeLessThanOrEqual(4);
+    expect(Number(margin?.[1])).toBeGreaterThanOrEqual(7);
+    expect(Number(margin?.[1])).toBeLessThanOrEqual(9);
+    const compactItemBlock = /\.cwt-dc-compact-item\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
+    expect(compactItemBlock).toContain("border: none");
+    expect(compactItemBlock).toContain("background: transparent");
+    const compactValueBlock =
+      /\.cwt-dc-compact-value\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
+    expect(compactValueBlock).toContain("color: var(--cwt-c, var(--cwt-dc-c))");
+    expect(css).toContain('[data-kind="countdown"]');
+    expect(css).toContain('[data-kind="countup"]');
     const moveWrapBlock = /\.cwt-dc-move-wrap\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
     expect(moveWrapBlock).toContain("position: absolute");
     const pickBlock = /\.cwt-dc-pick\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
@@ -122,5 +130,11 @@ describe("settings nav groups and scroll container", () => {
     expect(managerSource).not.toContain('"aria-label": label, title: label');
     const pickerSource = fs.readFileSync(path.join(__dirname, "../emojiPicker.ts"), "utf8");
     expect(pickerSource).not.toContain(".title =");
+    const fullCalendarSource = fs.readFileSync(
+      path.join(__dirname, "../fullCalendar.ts"),
+      "utf8",
+    );
+    expect(fullCalendarSource).toContain("widget.compactEl");
+    expect(fullCalendarSource).not.toContain("toggleEl");
   });
 });

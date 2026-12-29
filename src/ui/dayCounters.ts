@@ -3,6 +3,7 @@ import { setIcon } from "obsidian";
 import { getLanguage, t } from "src/core/i18n";
 import {
   counterLabel,
+  formatCompactSignedDays,
   formatCounterCompact,
   formatCounterFor,
   isAutoArchived,
@@ -33,29 +34,24 @@ export function hasVisibleCounterSlots(
 }
 
 /**
- * Compact Day Counters widget. It exposes two stable elements:
- *  - toggleEl: the small fixed-size button next to the month title / in the
- *    full-calendar host (same size/position collapsed or expanded);
- *  - contentEl: slot chips/cards, placed by the view according to the
- *    placement setting and detached while collapsed.
- * Views own placement; update() only rebuilds these two elements' content.
+ * Day Counters widget with two stable elements:
+ *  - compactEl: persistent compact values (emoji/title + signed days) plus a
+ *    small disclosure button; always visible when the widget is active;
+ *  - contentEl: the existing expanded rich slot controls (picker, reorder,
+ *    drag/drop), detached while collapsed so compact values stay visible.
+ * Views own placement.
  */
 export class DayCountersWidget {
-  readonly toggleEl: HTMLButtonElement;
+  readonly compactEl: HTMLElement;
   readonly contentEl: HTMLElement;
 
   constructor(
     private plugin: CalendarPlugin,
     private variant: DayCountersVariant,
   ) {
-    this.toggleEl = createEl("button", {
-      cls: `cwt-dc-toggle cwt-dc-toggle-${variant}`,
-      attr: { type: "button" },
-    });
-    this.toggleEl.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      launch(() => this.toggleCollapsed());
+    this.compactEl = createDiv({
+      cls: `cwt-dc-compact cwt-dc-compact-${variant}`,
+      attr: { role: "group", "aria-label": t("dc.widget.aria") },
     });
     this.contentEl = createDiv({
       cls: `cwt-dc-widget cwt-dc-content cwt-dc-${variant}`,
@@ -64,9 +60,9 @@ export class DayCountersWidget {
   }
 
   destroy(): void {
-    this.toggleEl.detach();
+    this.compactEl.detach();
     this.contentEl.detach();
-    this.toggleEl.empty();
+    this.compactEl.empty();
     this.contentEl.empty();
   }
 
@@ -78,47 +74,55 @@ export class DayCountersWidget {
     return !this.isCollapsed(this.plugin.options.dayCounters);
   }
 
-  /** Rebuild the compact toggle and (when expanded) slot content. */
+  /** Rebuild compact values and (when expanded) rich slot controls. */
   update(): boolean {
     const dc = this.plugin.options.dayCounters;
     const today = get(counterToday);
     const lang = getLanguage();
-    this.toggleEl.empty();
+    this.compactEl.empty();
     this.contentEl.empty();
+    this.compactEl.removeClass("is-align-left");
+    this.compactEl.removeClass("is-align-center");
+    this.compactEl.removeClass("is-align-right");
     this.contentEl.removeClass("is-align-left");
     this.contentEl.removeClass("is-align-center");
     this.contentEl.removeClass("is-align-right");
     const active = hasVisibleCounterSlots(dc, today, this.variant);
-    this.toggleEl.toggleClass("is-visible", active);
+    this.compactEl.toggleClass("is-visible", active);
     this.contentEl.toggleClass("is-visible", active);
     if (!active) {
+      this.compactEl.remove();
       this.contentEl.remove();
       return false;
     }
 
     const entries = slotEvents(dc, today);
     const collapsed = this.isCollapsed(dc);
+    this.compactEl.addClass(`is-align-${dc.align}`);
+    for (const { event } of entries) {
+      this.renderCompactItem(this.compactEl, event, today, lang);
+    }
 
-    // Compact button: same icon/count/size in both states, one tooltip via aria-label.
-    setIcon(
-      this.toggleEl.createSpan({ cls: "cwt-dc-toggle-icon", attr: { "aria-hidden": "true" } }),
-      "hourglass",
-    );
-    this.toggleEl.createSpan({
-      cls: "cwt-dc-toggle-count",
-      text: String(entries.length),
+    // Subtle disclosure button: same fixed size in both states and after the
+    // compact values, so toggling never moves the compact values.
+    const disclosure = this.compactEl.createEl("button", {
+      cls: "cwt-dc-disclosure",
+      attr: {
+        type: "button",
+        "aria-label": t(collapsed ? "dc.widget.expand" : "dc.widget.collapse"),
+        "aria-expanded": String(!collapsed),
+      },
     });
-    this.toggleEl.setAttr(
-      "aria-label",
-      t(collapsed ? "dc.widget.expand" : "dc.widget.collapse"),
-    );
-    this.toggleEl.setAttr("aria-expanded", String(!collapsed));
-    this.toggleEl.toggleClass("is-expanded", !collapsed);
+    setIcon(disclosure, collapsed ? "chevron-down" : "chevron-up");
+    disclosure.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      launch(() => this.toggleCollapsed());
+    });
 
     this.contentEl.toggleClass("is-cards", dc.style === "cards");
     this.contentEl.toggleClass("is-chips", dc.style !== "cards");
     this.contentEl.addClass(`is-align-${dc.align}`);
-
     if (collapsed) {
       this.contentEl.remove();
       return true;
@@ -131,6 +135,41 @@ export class DayCountersWidget {
       this.renderSlot(slotsEl, slot, event, dc, today, lang, showMove);
     }
     return true;
+  }
+
+  private renderCompactItem(
+    parent: HTMLElement,
+    event: CounterEvent,
+    today: string,
+    lang: "en" | "ru",
+  ): void {
+    const resolved = resolveCounter(event, today);
+    const item = parent.createEl("button", {
+      cls: "cwt-dc-compact-item",
+      attr: {
+        type: "button",
+        "data-id": event.id,
+        "data-kind": resolved.direction,
+        "aria-label": this.tooltip(event, resolved, today, lang),
+      },
+    });
+    if (event.color) {
+      setColorAttr(item, "data-cwt-color", event.color);
+    }
+    if (event.emoji) {
+      item.createSpan({ cls: "cwt-dc-compact-emoji", text: event.emoji });
+    } else {
+      item.createSpan({ cls: "cwt-dc-compact-label", text: event.title });
+    }
+    item.createSpan({
+      cls: "cwt-dc-compact-value",
+      text: formatCompactSignedDays(resolved, lang),
+    });
+    item.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      launch(() => this.plugin.openCounterNote(event));
+    });
   }
 
   private toggleCollapsed(): Promise<void> {

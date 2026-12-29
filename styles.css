@@ -1688,64 +1688,122 @@
 .cwt-dc-widget.is-align-center { justify-content: center; }
 .cwt-dc-widget.is-align-right { justify-content: flex-end; }
 
-/* Compact fixed-size toggle next to the month title; same size in both states. */
-.cwt-dc-toggle {
+/* Persistent compact values next to the month title (no frame/background). */
+.cwt-dc-compact {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  line-height: 1.2;
+}
+
+.cwt-dc-compact.is-align-left { justify-content: flex-start; }
+.cwt-dc-compact.is-align-center { justify-content: center; }
+.cwt-dc-compact.is-align-right { justify-content: flex-end; }
+
+.cwt-dc-compact-item {
+  display: inline-flex;
+  align-items: baseline;
   gap: 2px;
   flex: 0 0 auto;
-  flex-shrink: 0;
   width: auto;
-  min-width: 42px;
-  height: 24px;
-  padding: 2px 6px;
+  height: auto;
+  min-height: 0;
+  padding: 1px 3px;
   margin: 0;
-  border: 1px solid var(--background-modifier-border);
+  border: none;
   border-radius: var(--radius-s);
-  background-color: var(--background-secondary);
-  color: var(--text-normal);
+  background: transparent;
   box-shadow: none;
-  font-size: var(--font-ui-smaller);
-  line-height: 1;
+  color: var(--text-normal);
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: 1.2;
   white-space: nowrap;
   cursor: pointer;
 }
 
-.cwt-dc-toggle:hover,
-.cwt-dc-toggle:focus-visible {
+.cwt-dc-compact-item:hover,
+.cwt-dc-compact-item:focus-visible {
   background-color: var(--background-modifier-hover);
-  color: var(--text-normal);
 }
 
-.cwt-dc-toggle.is-expanded {
-  border-color: var(--interactive-accent);
+.cwt-dc-compact-item[data-kind="countdown"] {
+  --cwt-dc-c: var(--color-blue, #3b82f6);
+  --cwt-dc-c: color-mix(in srgb, var(--color-blue, #3b82f6) 82%, var(--text-normal));
 }
 
-.cwt-dc-toggle-icon {
+.cwt-dc-compact-item[data-kind="countup"] {
+  --cwt-dc-c: var(--color-green, #16a34a);
+  --cwt-dc-c: color-mix(in srgb, var(--color-green, #16a34a) 82%, var(--text-normal));
+}
+
+.cwt-dc-compact-emoji {
+  font-size: 1.05em;
+  line-height: 1;
+}
+
+.cwt-dc-compact-label {
+  display: inline-block;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.cwt-dc-compact-value {
+  color: var(--cwt-c, var(--cwt-dc-c));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cwt-dc-disclosure {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  padding: 2px;
+  margin: 0;
+  border: none;
+  border-radius: var(--radius-s);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  opacity: 0.75;
 }
 
-.cwt-dc-toggle-icon svg {
+.cwt-dc-disclosure:hover,
+.cwt-dc-disclosure:focus-visible {
+  color: var(--text-normal);
+  background-color: var(--background-modifier-hover);
+  opacity: 1;
+}
+
+.cwt-dc-disclosure svg {
   width: 13px;
   height: 13px;
 }
 
-.cwt-dc-toggle-count {
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
+.cwt-view .nav .cwt-dc-compact {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  margin-left: 8px;
 }
 
-.cwt-view .nav .cwt-dc-toggle {
-  margin-left: 3px;
-}
-
-/* When the counter toggle is present keep the month title and navigation
+/* When compact counters are present keep the month title and navigation
    buttons fixed while expanded content fills only the remaining space. */
-.cwt-view .nav:has(.cwt-dc-toggle) .title,
-.cwt-view .nav:has(.cwt-dc-toggle) .right-nav {
+.cwt-view .nav:has(.cwt-dc-compact) .title,
+.cwt-view .nav:has(.cwt-dc-compact) .right-nav {
   flex: 0 0 auto;
 }
 
@@ -1929,7 +1987,9 @@
 .cwt-dc-slot.is-dragover { outline: 2px dashed var(--interactive-accent); }
 
 .cwt-dc-row {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   width: 100%;
   max-width: 100%;
   padding: 2px 0 4px;
@@ -1942,8 +2002,10 @@
   padding: 2px 8px 4px;
 }
 
+.cwt-dc-row .cwt-dc-compact,
 .cwt-dc-row .cwt-dc-widget {
   width: 100%;
+  max-width: 100%;
 }
 
 .cwt-dc-fc-host {
@@ -1959,7 +2021,7 @@
   gap: 6px;
 }
 
-.cwt-dc-fc-host .cwt-dc-toggle {
+.cwt-dc-fc-host .cwt-dc-compact {
   margin-left: 0;
 }
 
@@ -2262,8 +2324,7 @@
 
 .is-phone .cwt-dc-move-wrap { display: inline-flex; opacity: 1; }
 .is-phone .cwt-dc-pick,
-.is-phone .cwt-dc-move,
-.is-phone .cwt-dc-collapse { width: 28px; height: 28px; min-width: 28px; }
+.is-phone .cwt-dc-move { width: 28px; height: 28px; min-width: 28px; }
 .is-phone .cwt-dc-action { width: 34px; height: 34px; }
 .is-phone .cwt-dc-manager { padding: var(--size-4-2); }
 .is-phone .cwt-dc-label { max-width: 120px; }

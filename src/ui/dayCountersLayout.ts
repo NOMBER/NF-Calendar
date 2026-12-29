@@ -68,6 +68,40 @@ export function chooseCounterPlacement(input: ICounterPlacementInput): CounterPl
   return panelWidth >= needed ? "header" : "above";
 }
 
+export interface ICompactStripItem {
+  label: string;
+  emojiOnly?: boolean;
+  valueText: string;
+}
+
+export const COMPACT_DISCLOSURE_WIDTH = 18;
+export const COMPACT_ITEM_GAP = 6;
+export const COMPACT_TITLE_MARGIN = 8;
+
+export function estimateCompactStripWidth(items: ICompactStripItem[]): number {
+  if (!items.length) return 0;
+  const itemsWidth = items.reduce((sum, item) => {
+    const labelW = item.emojiOnly ? 20 : textWidth(item.label, 96);
+    const valueW = textWidth(item.valueText, 90);
+    return sum + Math.max(30, Math.ceil(labelW + valueW + 10));
+  }, 0);
+  return itemsWidth + items.length * COMPACT_ITEM_GAP + COMPACT_DISCLOSURE_WIDTH + 2;
+}
+
+/** Auto placement for the persistent compact values: header if it fits, else above grid. */
+export function chooseCompactPlacement(input: {
+  panelWidth: number;
+  reservedWidth: number;
+  items: ICompactStripItem[];
+}): CounterPlacement {
+  if (!Number.isFinite(input.panelWidth) || input.panelWidth <= 0) return "above";
+  const needed =
+    Math.max(0, input.reservedWidth || 0) +
+    estimateCompactStripWidth(input.items) +
+    COMPACT_TITLE_MARGIN;
+  return input.panelWidth >= needed ? "header" : "above";
+}
+
 export function resolveCounterPlacement(
   mode: "auto" | "above" | "below",
   input: ICounterPlacementInput,
@@ -117,16 +151,19 @@ function placeHeader(
   return true;
 }
 
-/** Keep the compact toggle fixed right after the month title (3px margin in CSS). */
-export function placeCounterToggle(
+/**
+ * Keep the persistent compact strip fixed right after the month title
+ * (8px gap in CSS).
+ */
+export function placeCounterHeaderItem(
   calendarEl: HTMLElement,
-  toggleEl: HTMLElement,
+  itemEl: HTMLElement,
 ): boolean {
   const nav = calendarEl.querySelector<HTMLElement>(".nav");
   const title = nav?.querySelector<HTMLElement>(".title");
   if (!nav || !title || title.parentElement !== nav) return false;
-  if (toggleEl.parentElement !== nav || toggleEl.previousElementSibling !== title) {
-    title.after(toggleEl);
+  if (itemEl.parentElement !== nav || itemEl.previousElementSibling !== title) {
+    title.after(itemEl);
   }
   return true;
 }

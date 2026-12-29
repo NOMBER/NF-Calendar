@@ -28,12 +28,17 @@ import { TemplatePreview } from "./templatePreview";
 import { renderUpcoming } from "./upcoming";
 import { DayCountersWidget, hasVisibleCounterSlots } from "./dayCounters";
 import {
-  placeCounterToggle,
+  COMPACT_TITLE_MARGIN,
+  chooseCompactPlacement,
+  estimateCompactStripWidth,
+  placeCounterHeaderItem,
   placeCounterWidget,
   resolveCounterPlacement,
 } from "./dayCountersLayout";
+import type { CounterPlacement } from "./dayCountersLayout";
 import {
   counterLabel,
+  formatCompactSignedDays,
   formatCounterFor,
   resolveCounter,
   slotEvents,
@@ -201,7 +206,7 @@ export default class CalendarView extends ItemView {
       if (
         activeWidget &&
         this.dayCounterActive() &&
-        (!activeWidget.toggleEl.isConnected ||
+        (!activeWidget.compactEl.isConnected ||
           (activeWidget.isExpanded() &&
             activeWidget.contentEl.childElementCount > 0 &&
             !activeWidget.contentEl.isConnected))
@@ -399,10 +404,12 @@ export default class CalendarView extends ItemView {
   }
 
   /**
-   * Stable placement: the compact toggle stays directly after the month title
-   * at a fixed size in both states. Expanded slot content is placed according
-   * to widgetPlacement (auto header preferred, above or below the grid) and is
-   * detached while collapsed; navigation/title positions never move.
+   * Stable placement: persistent compact values sit right after the month
+   * title when they fit, otherwise in a compact row above the grid (or
+   * below when explicitly chosen). Expanded rich controls are separate:
+   * header if extra space is available, otherwise their own row above the
+   * grid. The compact values never turn into an icon/count summary and do
+   * not move when toggling expansion.
    */
   private layoutDayCounters(updateWidget: boolean): void {
     const widget = this.dayCountersWidget;
@@ -412,68 +419,101 @@ export default class CalendarView extends ItemView {
     }
     const dc = this.settings.dayCounters;
     const today = get(counterToday);
+    const lang = getLanguage();
     const active = hasVisibleCounterSlots(dc, today, "sidebar");
     if (!active) {
-      widget.toggleEl.detach();
+      widget.compactEl.detach();
       widget.contentEl.detach();
       row.detach();
       return;
     }
-    if (updateWidget || widget.toggleEl.childElementCount === 0) {
+    if (updateWidget || widget.compactEl.childElementCount === 0) {
       widget.update();
     }
     const nav = this.calendarEl.querySelector<HTMLElement>(".nav");
     const panelWidth =
       nav?.clientWidth || this.calendarEl.clientWidth || this.contentEl.clientWidth || 0;
     this.lastCounterPanelWidth = this.calendarEl.clientWidth || panelWidth;
+    const entries = slotEvents(dc, today);
+    const compactItems = entries.map(({ event }) => {
+      const resolved = resolveCounter(event, today);
+      return {
+        label: event.emoji || event.title,
+        emojiOnly: !!event.emoji,
+        valueText: formatCompactSignedDays(resolved, lang),
+      };
+    });
+    const headerTitle = nav?.querySelector<HTMLElement>(".title");
+    const headerAvailable = !!nav && !!headerTitle && headerTitle.parentElement === nav;
+    let compactPlacement: CounterPlacement;
+    if (!headerAvailable) {
+      compactPlacement = dc.widgetPlacement === "below" ? "below" : "above";
+    } else if (dc.widgetPlacement === "above" || dc.widgetPlacement === "below") {
+      compactPlacement = dc.widgetPlacement;
+    } else {
+      compactPlacement = chooseCompactPlacement({
+        panelWidth,
+        reservedWidth: this.measureNavReservedWidth(nav, [
+          widget.compactEl,
+          widget.contentEl,
+        ]),
+        items: compactItems,
+      });
+    }
+    const expanded = !dc.collapsed;
 
-    const togglePlaced = placeCounterToggle(this.calendarEl, widget.toggleEl);
-    if (!togglePlaced) {
-      // No usable nav/title (unusual host): keep the toggle in the row too.
-      if (dc.collapsed) {
-        widget.contentEl.detach();
-        row.replaceChildren();
-      } else if (widget.contentEl.parentElement !== row) {
-        row.replaceChildren();
-        row.append(widget.contentEl);
+    if (compactPlacement !== "header" || !headerAvailable) {
+      // Compact values and (when expanded) rich content share the chosen row.
+      if (widget.compactEl.parentElement !== row) {
+        row.prepend(widget.compactEl);
+      } else if (row.firstElementChild !== widget.compactEl) {
+        row.prepend(widget.compactEl);
       }
-      const placement = dc.widgetPlacement === "below" ? "below" : "above";
+      if (expanded) {
+        if (widget.contentEl.parentElement !== row) {
+          row.append(widget.contentEl);
+        }
+      } else {
+        widget.contentEl.detach();
+      }
       placeCounterWidget({
-        widget: widget.toggleEl,
+        widget: widget.compactEl,
         calendarEl: this.calendarEl,
         row,
-        placement,
+        placement: compactPlacement === "below" ? "below" : "above",
       });
-      row.prepend(widget.toggleEl);
       return;
     }
 
-    if (dc.collapsed) {
+    // Compact values in the header, directly after the month title.
+    placeCounterHeaderItem(this.calendarEl, widget.compactEl);
+    if (!expanded) {
       widget.contentEl.detach();
       row.detach();
       return;
     }
 
-    const lang = getLanguage();
-    const slots = slotEvents(dc, today);
-    const toggleWidth = widget.toggleEl.offsetWidth || 42;
-    const reservedWidth =
-      this.measureNavReservedWidth(nav, [widget.toggleEl, widget.contentEl]) +
-      toggleWidth +
-      3;
-    const placement = resolveCounterPlacement(dc.widgetPlacement, {
+    const compactWidth =
+      widget.compactEl.offsetWidth || estimateCompactStripWidth(compactItems);
+    const contentPlacement = resolveCounterPlacement(dc.widgetPlacement, {
       panelWidth,
-      reservedWidth,
-      slots: slots.map(({ event }) => ({
-        label: counterLabel(event, dc.labelFormat),
-        emojiOnly: dc.labelFormat === "emoji" && !!event.emoji,
-        valueText: formatCounterFor(
-          resolveCounter(event, today),
-          event.displayFormat,
-          dc.timeFormat,
-          lang,
-        ),
-      })),
+      reservedWidth:
+        this.measureNavReservedWidth(nav, [widget.compactEl, widget.contentEl]) +
+        compactWidth +
+        COMPACT_TITLE_MARGIN,
+      slots: entries.map(({ event }) => {
+        const resolved = resolveCounter(event, today);
+        return {
+          label: counterLabel(event, dc.labelFormat),
+          emojiOnly: dc.labelFormat === "emoji" && !!event.emoji,
+          valueText: formatCounterFor(
+            resolved,
+            event.displayFormat,
+            dc.timeFormat,
+            lang,
+          ),
+        };
+      }),
       style: dc.style,
       collapsed: false,
     });
@@ -481,8 +521,8 @@ export default class CalendarView extends ItemView {
       widget: widget.contentEl,
       calendarEl: this.calendarEl,
       row,
-      placement,
-      after: widget.toggleEl,
+      placement: contentPlacement,
+      after: widget.compactEl,
     });
   }
 
