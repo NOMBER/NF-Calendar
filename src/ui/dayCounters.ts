@@ -2,6 +2,7 @@ import { setIcon } from "obsidian";
 
 import { getLanguage, t } from "src/core/i18n";
 import {
+  counterLabel,
   formatCounterCompact,
   formatCounterFor,
   isAutoArchived,
@@ -29,12 +30,6 @@ export function hasVisibleCounterSlots(
   const show = variant === "sidebar" ? dc.showInSidebar : dc.showInFullCalendar;
   if (!show) return false;
   return slotEvents(dc, today).length > 0;
-}
-
-function displayLabel(event: CounterEvent, format: IDayCountersSettings["labelFormat"]): string {
-  if (format === "title") return event.title;
-  if (format === "emoji") return event.emoji || event.title;
-  return event.emoji ? `${event.emoji} ${event.title}` : event.title;
 }
 
 /**
@@ -168,7 +163,7 @@ export class DayCountersWidget {
     setIcon(dir, resolved.direction === "countdown" ? "hourglass" : "history");
     body.createSpan({
       cls: "cwt-dc-label",
-      text: displayLabel(event, dc.labelFormat),
+      text: counterLabel(event, dc.labelFormat),
     });
     body.createSpan({
       cls: "cwt-dc-value",

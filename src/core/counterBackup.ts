@@ -13,6 +13,8 @@ import {
   COUNTER_LABEL_FORMATS,
   COUNTER_STYLES,
   COUNTER_TIME_FORMATS,
+  COUNTER_WIDGET_PLACEMENTS,
+  MAX_COUNTER_EMOJI,
   MAX_COUNTER_EVENTS,
   MAX_COUNTER_TITLE,
   MAX_SLOTS,
@@ -20,6 +22,7 @@ import {
   parseIsoDate,
   repeatDescription,
   sanitizeDayCounters,
+  splitGraphemes,
   validateCounterEventShape,
 } from "./dayCounters";
 import type {
@@ -29,6 +32,7 @@ import type {
   CounterStyle,
   CounterTimeFormat,
   CounterLang,
+  CounterWidgetPlacement,
   IDayCountersSettings,
 } from "./dayCounters";
 
@@ -48,6 +52,8 @@ export interface ICounterBackupSnapshot {
   style: CounterStyle;
   labelFormat: CounterLabelFormat;
   timeFormat: CounterTimeFormat;
+  /** Added in 1.3.1; missing in older snapshots means "auto". */
+  widgetPlacement: CounterWidgetPlacement;
   showInSidebar: boolean;
   showInFullCalendar: boolean;
   collapsed: boolean;
@@ -66,6 +72,7 @@ export function buildCounterSnapshot(settings: IDayCountersSettings): ICounterBa
     style: settings.style,
     labelFormat: settings.labelFormat,
     timeFormat: settings.timeFormat,
+    widgetPlacement: settings.widgetPlacement,
     showInSidebar: settings.showInSidebar,
     showInFullCalendar: settings.showInFullCalendar,
     collapsed: settings.collapsed,
@@ -122,6 +129,12 @@ export function validateCounterSnapshot(
   if (raw.slots !== undefined && !Array.isArray(raw.slots)) {
     return { ok: false, error: "invalid" };
   }
+  if (
+    raw.widgetPlacement !== undefined &&
+    !(COUNTER_WIDGET_PLACEMENTS as readonly unknown[]).includes(raw.widgetPlacement)
+  ) {
+    return { ok: false, error: "invalid" };
+  }
   const ids = new Set<string>();
   for (const ev of raw.events) {
     if (!isRecord(ev)) return { ok: false, error: "invalid" };
@@ -145,7 +158,10 @@ export function validateCounterSnapshot(
       if (!safe || !/\.md$/i.test(safe)) return { ok: false, error: "invalid" };
     }
     if (!isCounterColorValue(ev.color)) return { ok: false, error: "invalid" };
-    if (ev.emoji !== undefined && (typeof ev.emoji !== "string" || ev.emoji.length > 64)) {
+    if (
+      ev.emoji !== undefined &&
+      (typeof ev.emoji !== "string" || splitGraphemes(ev.emoji).length > MAX_COUNTER_EMOJI)
+    ) {
       return { ok: false, error: "invalid" };
     }
   }
@@ -524,6 +540,7 @@ export function applyCounterRestore(
       style: snapshot.style,
       labelFormat: snapshot.labelFormat,
       timeFormat: snapshot.timeFormat,
+      widgetPlacement: snapshot.widgetPlacement,
       showInSidebar: snapshot.showInSidebar,
       showInFullCalendar: snapshot.showInFullCalendar,
       collapsed: snapshot.collapsed,
@@ -567,6 +584,9 @@ export function applyCounterRestore(
         ? base.labelFormat
         : "emoji-title",
       timeFormat: COUNTER_TIME_FORMATS.includes(base.timeFormat) ? base.timeFormat : "days",
+      widgetPlacement: COUNTER_WIDGET_PLACEMENTS.includes(base.widgetPlacement)
+        ? base.widgetPlacement
+        : "auto",
     },
     configDir,
   );
@@ -600,6 +620,7 @@ export function snapshotToDayCountersSettings(
     style: snapshot.style,
     labelFormat: snapshot.labelFormat,
     timeFormat: snapshot.timeFormat,
+    widgetPlacement: snapshot.widgetPlacement,
     showInSidebar: snapshot.showInSidebar,
     showInFullCalendar: snapshot.showInFullCalendar,
     collapsed: snapshot.collapsed,

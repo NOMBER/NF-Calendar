@@ -1,0 +1,210 @@
+/** @jest-environment jsdom */
+import { EmojiPicker, readEmojiInputValue } from "../emojiPicker";
+import {
+  EMOJI_CATALOG,
+  EMOJI_CATEGORIES,
+  searchEmojis,
+} from "../emojiCatalog";
+import {
+  counterLabel,
+  sanitizeCounterEmoji,
+  sanitizeCounterEvent,
+  splitGraphemes,
+} from "src/core/dayCounters";
+import { buildCounterSnapshot, renderCounterBackupBlock } from "src/core/counterBackup";
+
+describe("offline emoji catalog", () => {
+  it("contains unique, complete Unicode sequences in all required categories", () => {
+    const emojis = EMOJI_CATALOG.map((e) => e.emoji);
+    expect(new Set(emojis).size).toBe(emojis.length);
+    expect(EMOJI_CATALOG.length).toBeGreaterThan(150);
+    for (const cat of ["smileys", "nature", "holidays", "travel", "work", "objects", "symbols", "flags"]) {
+      expect(EMOJI_CATALOG.some((e) => e.category === cat)).toBe(true);
+    }
+    for (const cat of EMOJI_CATEGORIES) {
+      expect(EMOJI_CATEGORIES).toContain(cat);
+    }
+    // Every catalog emoji survives sanitization as a whole sequence.
+    for (const entry of EMOJI_CATALOG) {
+      expect(sanitizeCounterEmoji(entry.emoji)).toBe(entry.emoji);
+      expect(splitGraphemes(entry.emoji).length).toBeGreaterThanOrEqual(1);
+    }
+    for (const compound of ["👨‍👩‍👧‍👦", "❤️‍🔥", "👍🏽", "🏳️‍🌈", "1️⃣", "🇷🇺"]) {
+      expect(emojis).toContain(compound);
+    }
+  });
+
+  it("searches by RU and EN names/keywords (ё = е) and filters by category", () => {
+    expect(searchEmojis("елка").map((e) => e.emoji)).toContain("🎄");
+    expect(searchEmojis("ёлка").map((e) => e.emoji)).toContain("🎄");
+    expect(searchEmojis("christmas").map((e) => e.emoji)).toContain("🎄");
+    expect(searchEmojis("family").map((e) => e.emoji)).toContain("👨‍👩‍👧‍👦");
+    expect(searchEmojis("семья").map((e) => e.emoji)).toContain("👨‍👩‍👧‍👦");
+    expect(searchEmojis("работа").map((e) => e.emoji)).toContain("💼");
+    expect(searchEmojis("work").map((e) => e.emoji)).toContain("💼");
+    expect(searchEmojis("россия").map((e) => e.emoji)).toContain("🇷🇺");
+    expect(searchEmojis("fire heart").map((e) => e.emoji)).toContain("❤️‍🔥");
+    expect(searchEmojis("", "holidays").every((e) => e.category === "holidays")).toBe(true);
+    expect(searchEmojis("елка", "holidays").map((e) => e.emoji)).toContain("🎄");
+    expect(searchEmojis("елка", "holidays").every((e) => e.category === "holidays")).toBe(true);
+  });
+});
+
+describe("EmojiPicker DOM", () => {
+  let anchor: HTMLButtonElement;
+  let picker: EmojiPicker;
+
+  beforeEach(() => {
+    document.body.replaceChildren();
+    anchor = document.createElement("button");
+    anchor.type = "button";
+    document.body.append(anchor);
+    picker = new EmojiPicker();
+  });
+
+  afterEach(() => {
+    picker.close(false);
+    document.body.replaceChildren();
+  });
+
+  it("opens a compact local popup with category tabs, search and selection", () => {
+    const onSelect = jest.fn();
+    picker.open(anchor, { onSelect });
+    const pop = document.querySelector<HTMLElement>(".cwt-dc-emoji-pop");
+    expect(pop).not.toBeNull();
+    expect(pop?.getAttribute("role")).toBe("dialog");
+    expect(document.querySelectorAll(".cwt-dc-emoji-tab")).toHaveLength(EMOJI_CATEGORIES.length + 1);
+    expect(document.querySelector(".cwt-dc-emoji-tab.is-active")?.getAttribute("data-category")).toBe(
+      "smileys",
+    );
+    expect(document.querySelectorAll(".cwt-dc-emoji-item").length).toBeGreaterThan(10);
+
+    // Switch category.
+    const holidaysTab = document.querySelector<HTMLButtonElement>(
+      '.cwt-dc-emoji-tab[data-category="holidays"]',
+    );
+    holidaysTab?.click();
+    expect(document.querySelectorAll(".cwt-dc-emoji-item").length).toBeGreaterThan(5);
+    expect(document.querySelector('.cwt-dc-emoji-item[data-emoji="🎄"]')).not.toBeNull();
+
+    // Search across categories by RU keyword.
+    const search = document.querySelector<HTMLInputElement>(".cwt-dc-emoji-search")!;
+    search.value = "семья";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    const family = document.querySelector<HTMLButtonElement>(
+      '.cwt-dc-emoji-item[data-emoji="👨‍👩‍👧‍👦"]',
+    );
+    expect(family).not.toBeNull();
+    family?.click();
+    expect(onSelect).toHaveBeenCalledWith("👨‍👩‍👧‍👦");
+    expect(document.querySelector(".cwt-dc-emoji-pop")).toBeNull();
+  });
+
+  it("replaces and removes an emoji, closes on Escape/outside click, and stays local", () => {
+    const g = globalThis as unknown as { fetch?: unknown };
+    const hadFetch = "fetch" in g;
+    const originalFetch = g.fetch;
+    const fetchMock = jest.fn(() => {
+      throw new Error("network should not be used");
+    });
+    g.fetch = fetchMock;
+    const onSelect = jest.fn();
+    picker.open(anchor, { onSelect });
+    const tree = document.querySelector<HTMLButtonElement>(
+      '.cwt-dc-emoji-item[data-emoji="🎄"]',
+    );
+    if (tree) {
+      tree.click();
+    } else {
+      const search = document.querySelector<HTMLInputElement>(".cwt-dc-emoji-search")!;
+      search.value = "christmas";
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      document.querySelector<HTMLButtonElement>('.cwt-dc-emoji-item[data-emoji="🎄"]')?.click();
+    }
+    expect(onSelect).toHaveBeenLastCalledWith("🎄");
+
+    picker.open(anchor, { onSelect });
+    document.querySelector<HTMLButtonElement>(".cwt-dc-emoji-remove")?.click();
+    expect(onSelect).toHaveBeenLastCalledWith("");
+    expect(document.querySelector(".cwt-dc-emoji-pop")).toBeNull();
+
+    picker.open(anchor, { onSelect });
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(picker.isOpen()).toBe(false);
+
+    picker.open(anchor, { onSelect });
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(document.querySelector(".cwt-dc-emoji-pop")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    if (hadFetch) g.fetch = originalFetch;
+    else delete g.fetch;
+  });
+
+  it("supports manual input, composition, selection and whole-sequence saving", () => {
+    const input = document.createElement("input");
+    document.body.append(input);
+    let draft = "";
+    const sync = () => {
+      draft = sanitizeCounterEmoji(readEmojiInputValue(input, draft));
+    };
+    input.addEventListener("input", sync);
+    input.addEventListener("compositionend", sync);
+    input.addEventListener("change", sync);
+
+    // Simulated IME/system emoji panel completion.
+    input.value = "👨‍👩‍👧‍👦";
+    input.dispatchEvent(new Event("compositionend", { bubbles: true }));
+    expect(draft).toBe("👨‍👩‍👧‍👦");
+
+    // Manual paste of a modifier + variation sequence.
+    input.value = "❤️‍🔥";
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(draft).toBe("❤️‍🔥");
+
+    // Selecting from the picker updates the same input.
+    const onSelect = jest.fn((emoji: string) => {
+      input.value = emoji;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    picker.open(anchor, { onSelect });
+    const search = document.querySelector<HTMLInputElement>(".cwt-dc-emoji-search")!;
+    search.value = "елка";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    document.querySelector<HTMLButtonElement>('.cwt-dc-emoji-item[data-emoji="🎄"]')?.click();
+    expect(draft).toBe("🎄");
+
+    const event = sanitizeCounterEvent({
+      kind: "countdown",
+      id: "saved",
+      title: "Семья",
+      date: "2027-01-01",
+      emoji: "👨‍👩‍👧‍👦",
+    });
+    expect(event?.emoji).toBe("👨‍👩‍👧‍👦");
+    expect(counterLabel(event!, "emoji-title")).toBe("👨‍👩‍👧‍👦 Семья");
+    const block = renderCounterBackupBlock(
+      buildCounterSnapshot({
+        events: [event!],
+        slotCount: 1,
+        slots: ["saved", null, null],
+        align: "center",
+        style: "chips",
+        labelFormat: "emoji-title",
+        timeFormat: "days",
+        widgetPlacement: "auto",
+        showInSidebar: true,
+        showInFullCalendar: false,
+        collapsed: false,
+        collapsedFull: false,
+        mirrorEnabled: false,
+        mirrorPath: "",
+        mirrorHash: "",
+        mirrorSavedAt: "",
+        preRestore: null,
+      }),
+      { lang: "ru", resolveDaily: () => ({ path: "Daily/2027-01-01.md", exists: false }) },
+    );
+    expect(block).toContain("👨‍👩‍👧‍👦");
+    expect(readEmojiInputValue(null, "fallback")).toBe("fallback");
+  });
+});

@@ -12,7 +12,12 @@ jest.mock(
 );
 
 import { DayCountersWidget } from "../dayCounters";
-import { chooseCounterPlacement, placeCounterWidget } from "../dayCountersLayout";
+import {
+  chooseCounterPlacement,
+  estimateCounterWidgetWidth,
+  placeCounterWidget,
+  resolveCounterPlacement,
+} from "../dayCountersLayout";
 import { counterToday } from "../counterState";
 import { sanitizeDayCounters } from "src/core/dayCounters";
 import type CalendarPlugin from "src/main";
@@ -305,46 +310,160 @@ describe("DayCountersWidget DOM", () => {
     // emoji-only falls back to title when there is no emoji
     expect(full.el.querySelectorAll(".cwt-dc-label")[1].textContent).toBe("Запуск");
   });
+  it("supports all label formats, alignment classes and compound emoji", () => {
+    const base = baseDc();
+    base.events = base.events.map((e) =>
+      e.id === "c1" ? { ...e, title: "Семья", emoji: "👨‍👩‍👧‍👦" } : e,
+    );
+    for (const format of ["emoji", "emoji-title", "title"] as const) {
+      for (const align of ["left", "center", "right"] as const) {
+        const p = makePlugin({ ...base, labelFormat: format, align, style: "chips" });
+        const w = widget(p);
+        w.update();
+        expect(w.el.classList.contains(`is-align-${align}`)).toBe(true);
+        expect(w.el.classList.contains("is-chips")).toBe(true);
+        const label = w.el.querySelectorAll(".cwt-dc-label")[0].textContent;
+        if (format === "emoji") expect(label).toBe("👨‍👩‍👧‍👦");
+        if (format === "emoji-title") expect(label).toBe("👨‍👩‍👧‍👦 Семья");
+        if (format === "title") expect(label).toBe("Семья");
+      }
+    }
+  });
+
+  it("collapsed mode hides slot contents and expands cleanly with persisted state", async () => {
+    const dc = baseDc();
+    const p = makePlugin({ ...dc, collapsed: true });
+    const w = widget(p);
+    w.update();
+    expect(w.el.querySelector(".cwt-dc-expand")).not.toBeNull();
+    expect(w.el.querySelectorAll(".cwt-dc-slot")).toHaveLength(0);
+    expect(w.el.textContent).not.toContain("Новый год");
+    expect(w.el.querySelector(".cwt-dc-expand-count")?.textContent).toBe("2");
+    w.el.querySelector<HTMLButtonElement>(".cwt-dc-expand")?.click();
+    await flush();
+    const patch = (p.writeOptions.mock.calls[0][0] as (o: unknown) => unknown)({
+      dayCounters: { ...dc, collapsed: true },
+    }) as { dayCounters: { collapsed: boolean } };
+    expect(patch.dayCounters.collapsed).toBe(false);
+    p.options.dayCounters = { ...dc, ...patch.dayCounters };
+    w.update();
+    expect(w.el.querySelectorAll(".cwt-dc-slot")).toHaveLength(2);
+    expect(w.el.textContent).toContain("🎄 Новый год");
+    expect(w.el.textContent).toContain("💎 Запуск");
+  });
 });
 
 describe("sidebar placement (jsdom)", () => {
-  it("chooses header only when width fits; long names/narrow panel use own row", () => {
+  it("chooses header only when width fits; uses actual label mode, slots, collapse and reserved nav width", () => {
     expect(
       chooseCounterPlacement({
         panelWidth: 220,
-        titleWidth: 110,
-        rightWidth: 100,
-        slots: [{ title: "A", emoji: "" }],
+        reservedWidth: 150,
+        slots: [{ label: "A", valueText: "1 d" }],
         style: "chips",
       }),
-    ).toBe("row");
+    ).toBe("above");
     expect(
       chooseCounterPlacement({
         panelWidth: 640,
-        titleWidth: 120,
-        rightWidth: 110,
-        slots: [{ title: "A", emoji: "🎄" }],
+        reservedWidth: 180,
+        slots: [{ label: "🎄 A", valueText: "1 d" }],
         style: "chips",
       }),
     ).toBe("header");
     expect(
       chooseCounterPlacement({
-        panelWidth: 420,
-        titleWidth: 120,
-        rightWidth: 110,
-        slots: [{ title: "Очень длинное название события", emoji: "🎄" }],
+        panelWidth: 400,
+        reservedWidth: 180,
+        slots: [{ label: "Очень длинное название события", valueText: "1 d" }],
         style: "cards",
       }),
-    ).toBe("row");
+    ).toBe("above");
     expect(
       chooseCounterPlacement({
         panelWidth: 0,
-        titleWidth: 0,
-        rightWidth: 0,
+        reservedWidth: 0,
         slots: [],
         style: "chips",
       }),
-    ).toBe("row");
+    ).toBe("above");
+  });
+
+  it("does not reserve full title width in emoji-only mode and avoids inflated thresholds", () => {
+    const emojiOnly = estimateCounterWidgetWidth({
+      panelWidth: 290,
+      reservedWidth: 160,
+      slots: [{ label: "😀", emojiOnly: true, valueText: "5 d" }],
+      style: "chips",
+    });
+    const titleOnly = estimateCounterWidgetWidth({
+      panelWidth: 290,
+      reservedWidth: 160,
+      slots: [{ label: "Очень длинное название события", valueText: "5 d" }],
+      style: "chips",
+    });
+    expect(emojiOnly).toBeLessThan(titleOnly);
+    // 290px with 160px reserved still fits a short emoji chip (old 300px
+    // threshold would have rejected it incorrectly).
+    expect(
+      chooseCounterPlacement({
+        panelWidth: 290,
+        reservedWidth: 160,
+        slots: [{ label: "😀", emojiOnly: true, valueText: "5 d" }],
+        style: "chips",
+      }),
+    ).toBe("header");
+  });
+
+  it("accounts for collapsed state and the number of occupied slots", () => {
+    const threeLong = [1, 2, 3].map(() => ({
+      label: "Очень длинное название события",
+      valueText: "100 d",
+    }));
+    const expanded = chooseCounterPlacement({
+      panelWidth: 320,
+      reservedWidth: 170,
+      slots: threeLong,
+      style: "chips",
+      collapsed: false,
+    });
+    const collapsed = chooseCounterPlacement({
+      panelWidth: 320,
+      reservedWidth: 170,
+      slots: threeLong,
+      style: "chips",
+      collapsed: true,
+    });
+    expect(expanded).toBe("above");
+    expect(collapsed).toBe("header");
+    const oneSlot = estimateCounterWidgetWidth({
+      panelWidth: 320,
+      reservedWidth: 170,
+      slots: [{ label: "A", valueText: "1 d" }],
+      style: "chips",
+    });
+    const twoSlots = estimateCounterWidgetWidth({
+      panelWidth: 320,
+      reservedWidth: 170,
+      slots: [
+        { label: "A", valueText: "1 d" },
+        { label: "B", valueText: "2 d" },
+      ],
+      style: "chips",
+    });
+    expect(twoSlots).toBeGreaterThan(oneSlot);
+  });
+
+  it("honours explicit above/below placement modes", () => {
+    const input = {
+      panelWidth: 800,
+      reservedWidth: 100,
+      slots: [{ label: "A", valueText: "1 d" }],
+      style: "chips" as const,
+    };
+    expect(resolveCounterPlacement("auto", input)).toBe("header");
+    expect(resolveCounterPlacement("above", input)).toBe("above");
+    expect(resolveCounterPlacement("below", input)).toBe("below");
   });
 
   it("mounts idempotently: no duplicates, widget sibling of title (never inside)", () => {
@@ -368,17 +487,144 @@ describe("sidebar placement (jsdom)", () => {
     }
     expect(widgetEl.parentElement).toBe(nav);
     expect(widgetEl.previousElementSibling).toBe(title);
+    expect(widgetEl.nextElementSibling).toBe(right);
     expect(title.contains(widgetEl)).toBe(false);
     expect(row.isConnected).toBe(false);
     expect(calendarEl.querySelectorAll(".cwt-dc-row")).toHaveLength(0);
 
     for (let i = 0; i < 3; i++) {
-      placeCounterWidget({ widget: widgetEl, calendarEl, row, placement: "row" });
+      placeCounterWidget({ widget: widgetEl, calendarEl, row, placement: "above" });
     }
     expect(calendarEl.querySelectorAll(".cwt-dc-row")).toHaveLength(1);
     expect(row.parentElement).toBe(calendarEl);
     expect(row.nextElementSibling).toBe(grid);
     expect(widgetEl.parentElement).toBe(row);
+  });
+
+  it("keeps a titleRight menu button right after the title when mounting in header", () => {
+    const calendarEl = document.createElement("div");
+    const nav = document.createElement("div");
+    nav.className = "nav";
+    const title = document.createElement("div");
+    title.className = "title";
+    const menu = document.createElement("button");
+    menu.className = "cwt-menu-button";
+    const right = document.createElement("div");
+    right.className = "right-nav";
+    nav.append(title, menu, right);
+    const grid = document.createElement("table");
+    grid.className = "calendar";
+    calendarEl.append(nav, grid);
+    const widgetEl = document.createElement("div");
+    const row = document.createElement("div");
+    for (let i = 0; i < 3; i++) {
+      placeCounterWidget({ widget: widgetEl, calendarEl, row, placement: "header" });
+    }
+    expect(Array.from(nav.children)).toEqual([title, menu, widgetEl, right]);
+    expect(widgetEl.parentElement).toBe(nav);
+    expect(title.contains(widgetEl)).toBe(false);
+  });
+
+  it("finds the grid inside real nested obsidian-calendar-ui containers (above, never appended)", () => {
+    const calendarEl = document.createElement("div");
+    const container = document.createElement("div");
+    container.id = "calendar-container";
+    container.className = "container";
+    const nav = document.createElement("div");
+    nav.className = "nav";
+    const title = document.createElement("div");
+    title.className = "title";
+    const right = document.createElement("div");
+    right.className = "right-nav";
+    nav.append(title, right);
+    const outer = document.createElement("div");
+    outer.className = "calendar-outer-wrapper";
+    const inner = document.createElement("div");
+    inner.className = "calendar-inner-wrapper";
+    const grid = document.createElement("table");
+    grid.className = "calendar";
+    inner.append(grid);
+    outer.append(inner);
+    container.append(nav, outer);
+    calendarEl.append(container);
+    const widgetEl = document.createElement("div");
+    const row = document.createElement("div");
+    row.className = "cwt-dc-row";
+    for (let i = 0; i < 3; i++) {
+      placeCounterWidget({ widget: widgetEl, calendarEl, row, placement: "above" });
+    }
     expect(calendarEl.querySelectorAll(".cwt-dc-row")).toHaveLength(1);
+    expect(row.parentElement).toBe(inner);
+    expect(row.nextElementSibling).toBe(grid);
+    // Must be before the table in document order and not at the end of host.
+    expect(row.compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(calendarEl.lastElementChild).toBe(container);
+    expect(widgetEl.parentElement).toBe(row);
+  });
+
+  it("never appends above-row as fallback when only a container exists; falls back to above without nav", () => {
+    const calendarEl = document.createElement("div");
+    const container = document.createElement("div");
+    container.id = "calendar-container";
+    container.className = "container";
+    calendarEl.append(container);
+    const widgetEl = document.createElement("div");
+    const row = document.createElement("div");
+    row.className = "cwt-dc-row";
+    placeCounterWidget({ widget: widgetEl, calendarEl, row, placement: "header" });
+    expect(calendarEl.firstElementChild).toBe(row);
+    expect(calendarEl.lastElementChild).toBe(container);
+    expect(widgetEl.parentElement).toBe(row);
+
+    // No nav but a grid: header falls back above the grid, never below.
+    const calendarEl2 = document.createElement("div");
+    const grid = document.createElement("table");
+    grid.className = "calendar";
+    calendarEl2.append(grid);
+    const widgetEl2 = document.createElement("div");
+    const row2 = document.createElement("div");
+    placeCounterWidget({ widget: widgetEl2, calendarEl: calendarEl2, row: row2, placement: "header" });
+    expect(calendarEl2.firstElementChild).toBe(row2);
+    expect(row2.nextElementSibling).toBe(grid);
+  });
+
+  it("places below only on explicit choice and is idempotent when switching modes", () => {
+    const calendarEl = document.createElement("div");
+    const container = document.createElement("div");
+    container.id = "calendar-container";
+    container.className = "container";
+    const nav = document.createElement("div");
+    nav.className = "nav";
+    const title = document.createElement("div");
+    title.className = "title";
+    const right = document.createElement("div");
+    right.className = "right-nav";
+    nav.append(title, right);
+    const grid = document.createElement("table");
+    grid.className = "calendar";
+    container.append(nav, grid);
+    calendarEl.append(container);
+    const widgetEl = document.createElement("div");
+    const row = document.createElement("div");
+    row.className = "cwt-dc-row";
+    for (let i = 0; i < 3; i++) {
+      placeCounterWidget({ widget: widgetEl, calendarEl, row, placement: "below" });
+    }
+    expect(row.parentElement).toBe(calendarEl);
+    expect(row.previousElementSibling).toBe(container);
+    expect(calendarEl.lastElementChild).toBe(row);
+    expect(calendarEl.querySelectorAll(".cwt-dc-row")).toHaveLength(1);
+
+    // Switch below -> above -> header -> above without duplicating nodes.
+    placeCounterWidget({ widget: widgetEl, calendarEl, row, placement: "above" });
+    expect(row.parentElement).toBe(container);
+    expect(row.nextElementSibling).toBe(grid);
+    placeCounterWidget({ widget: widgetEl, calendarEl, row, placement: "header" });
+    expect(widgetEl.parentElement).toBe(nav);
+    expect(row.isConnected).toBe(false);
+    placeCounterWidget({ widget: widgetEl, calendarEl, row, placement: "above" });
+    expect(row.parentElement).toBe(container);
+    expect(calendarEl.querySelectorAll(".cwt-dc-row")).toHaveLength(1);
+    expect(calendarEl.querySelectorAll(".cwt-dc-widget")).toHaveLength(0);
   });
 });

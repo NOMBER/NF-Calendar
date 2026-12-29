@@ -23,9 +23,15 @@ export function createDateField(
     label?: string;
     onChange?: (iso: string) => void;
     onInput?: () => void;
+    /** Extra wrapper class (e.g. editor grid width). */
+    className?: string;
+    /** Put the calendar icon button before the input instead of after it. */
+    iconLeading?: boolean;
   },
 ): IDateField {
   const wrap = parent.createSpan("cwt-date-field");
+  if (opts.className) wrap.addClass(opts.className);
+  wrap.toggleClass("is-leading", !!opts.iconLeading);
   const inputEl = wrap.createEl("input", {
     type: "text",
     cls: "cwt-date-input",
@@ -86,6 +92,9 @@ export function createDateField(
     opts.onInput?.();
     opts.onChange?.(picker.value);
   });
+  if (opts.iconLeading) {
+    wrap.prepend(btn);
+  }
 
   return {
     inputEl,

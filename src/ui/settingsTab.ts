@@ -66,6 +66,7 @@ import {
   COUNTER_LABEL_FORMATS,
   COUNTER_STYLES,
   COUNTER_TIME_FORMATS,
+  COUNTER_WIDGET_PLACEMENTS,
   assignSlot,
   clearEventFromSlots,
   isAutoArchived,
@@ -74,10 +75,11 @@ import {
   setCounterPinned,
   setSlotCount,
 } from "src/core/dayCounters";
-import type { CounterEvent } from "src/core/dayCounters";
+import type { CounterEvent, CounterWidgetPlacement } from "src/core/dayCounters";
 import type { IMirrorSyncResult } from "src/io/counterBackup";
 import { counterBackupStatus, counterToday } from "src/ui/counterState";
 import { ConfirmationModal } from "src/ui/modals/confirm";
+import { SETTINGS_NAV_GROUPS, scrollSettingsTo } from "./settingsNav";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -109,6 +111,7 @@ export class CalendarSettingsTab extends PluginSettingTab {
     const nav = containerEl.createDiv("cwt-settings-nav");
     nav.setAttr("role", "navigation");
     nav.setAttr("aria-label", t("settings.navLabel"));
+    this.navEl = nav;
 
     this.heading(t("settings.general"), "general", t("nav.general"));
     this.addLanguage();
@@ -155,18 +158,36 @@ export class CalendarSettingsTab extends PluginSettingTab {
   }
 
   private sections: { id: string; label: string; el: HTMLElement }[] = [];
+  private navEl: HTMLElement | null = null;
 
-  /** Quick links to the sections; sticky at the top of the settings pane (CSS). */
+  /** Three compact themed columns of section links (no sticky overlay). */
   private fillNav(nav: HTMLElement): void {
-    for (const s of this.sections) {
-      const a = nav.createEl("a", { cls: "cwt-settings-nav-link", text: s.label, href: "#" });
+    const byId = new Map(this.sections.map((s) => [s.id, s]));
+    const addLink = (parent: HTMLElement, id: string) => {
+      const s = byId.get(id);
+      if (!s) return;
+      const a = parent.createEl("a", { cls: "cwt-settings-nav-link", text: s.label, href: "#" });
       a.addEventListener("click", (e) => {
         e.preventDefault();
-        // Keep the heading below the sticky bar.
-        s.el.style.scrollMarginTop = `${nav.offsetHeight + 8}px`;
-        s.el.scrollIntoView({ behavior: "smooth", block: "start" });
+        scrollSettingsTo(this.containerEl, s.el);
       });
+    };
+    for (const group of SETTINGS_NAV_GROUPS) {
+      const groupEl = nav.createDiv({
+        cls: "cwt-settings-nav-group",
+        attr: { "data-group": group.id },
+      });
+      groupEl.createDiv({
+        cls: "cwt-settings-nav-group-title",
+        text: t(group.titleKey),
+      });
+      for (const id of group.sections) addLink(groupEl, id);
     }
+  }
+
+  private scrollToNav(): void {
+    if (!this.navEl) return;
+    scrollSettingsTo(this.containerEl, this.navEl);
   }
 
   /**
@@ -179,9 +200,20 @@ export class CalendarSettingsTab extends PluginSettingTab {
 
   private heading(text: string, id?: string, navLabel?: string): void {
     const s = new Setting(this.containerEl).setName(text).setHeading();
+    s.settingEl.addClass("cwt-settings-section");
     if (id) {
-      s.settingEl.addClass("cwt-settings-section");
       s.settingEl.setAttr("data-section", id);
+      const control = s.controlEl ?? s.settingEl;
+      const back = control.createEl("button", {
+        cls: "clickable-icon cwt-settings-back-top",
+        attr: {
+          type: "button",
+          "aria-label": t("settings.backToTop"),
+          title: t("settings.backToTop"),
+        },
+      });
+      setIcon(back, "arrow-up");
+      back.addEventListener("click", () => this.scrollToNav());
       this.sections.push({ id, label: navLabel || text, el: s.settingEl });
     }
   }
@@ -1403,6 +1435,25 @@ export class CalendarSettingsTab extends PluginSettingTab {
           ),
         );
       });
+    new Setting(this.containerEl)
+      .setName(t("settings.dcPlacement"))
+      .setDesc(t("settings.dcPlacementDesc"))
+      .addDropdown((d) => {
+        for (const p of COUNTER_WIDGET_PLACEMENTS) {
+          d.addOption(p, t(`placement.${p}` as I18nKey));
+        }
+        d.setValue(dc().widgetPlacement);
+        d.onChange((v) =>
+          launch(() =>
+            this.counterWrite((s) => ({
+              ...s,
+              widgetPlacement: COUNTER_WIDGET_PLACEMENTS.includes(v as CounterWidgetPlacement)
+                ? (v as CounterWidgetPlacement)
+                : s.widgetPlacement,
+            })),
+          ),
+        );
+      });
 
     // catalog
     new Setting(this.containerEl)
@@ -1429,7 +1480,8 @@ export class CalendarSettingsTab extends PluginSettingTab {
     // meta note mirror
     new Setting(this.containerEl)
       .setName(t("settings.dcMirror"))
-      .setHeading();
+      .setHeading()
+      .settingEl.addClass("cwt-settings-subheading");
     this.containerEl.createEl("p", {
       cls: "setting-item-description",
       text: t("settings.dcMirrorDesc"),
@@ -1455,49 +1507,47 @@ export class CalendarSettingsTab extends PluginSettingTab {
     const currentPath = dc().mirrorPath;
     new Setting(this.containerEl)
       .setName(t("settings.dcMirrorPath"))
-      .setDesc(currentPath || t("settings.dcMirrorPathPlaceholder"))
-      .addButton((b) =>
-        b.setButtonText(t("settings.dcMirrorChoose")).onClick(() => {
-          this.plugin.chooseCounterBackupPath(() => this.redraw());
-        }),
-      )
-      .addButton((b) =>
-        b.setButtonText(t("settings.dcMirrorOpen")).onClick(() => {
-          launch(async () => {
-            const path = this.options.dayCounters.mirrorPath;
-            if (!path) {
-              new Notice(t("dc.restore.noFile"));
-              return;
-            }
-            const file = this.app.vault.getAbstractFileByPath(path);
-            if (file instanceof TFile) {
-              await this.app.workspace.getLeaf(false).openFile(file);
-            } else {
-              new Notice(t("dc.mirror.status.missing"));
-            }
-          });
-        }),
-      )
-      .addButton((b) =>
-        b.setButtonText(t("settings.dcMirrorUpdate")).onClick(() => {
-          launch(() => this.updateCounterMirrorFromSettings());
-        }),
-      )
-      .addButton((b) =>
-        b.setButtonText(t("settings.dcMirrorRestore")).onClick(() => {
-          this.plugin.showRestoreCountersFromBackup();
-        }),
-      );
+      .setDesc(currentPath || t("settings.dcMirrorPathPlaceholder"));
 
+    const mirrorRow = this.containerEl.createDiv({
+      cls: "cwt-button-row cwt-dc-mirror-actions",
+    });
+    const addMirrorButton = (label: string, onClick: () => void) => {
+      const b = mirrorRow.createEl("button", { text: label, attr: { type: "button" } });
+      b.addEventListener("click", onClick);
+      return b;
+    };
+    addMirrorButton(t("settings.dcMirrorChoose"), () => {
+      this.plugin.chooseCounterBackupPath(() => this.redraw());
+    });
+    addMirrorButton(t("settings.dcMirrorOpen"), () => {
+      launch(async () => {
+        const path = this.options.dayCounters.mirrorPath;
+        if (!path) {
+          new Notice(t("dc.restore.noFile"));
+          return;
+        }
+        const file = this.app.vault.getAbstractFileByPath(path);
+        if (file instanceof TFile) {
+          await this.app.workspace.getLeaf(false).openFile(file);
+        } else {
+          new Notice(t("dc.mirror.status.missing"));
+        }
+      });
+    });
+    addMirrorButton(t("settings.dcMirrorUpdate"), () => {
+      launch(() => this.updateCounterMirrorFromSettings());
+    });
+    addMirrorButton(t("settings.dcMirrorRestore"), () => {
+      this.plugin.showRestoreCountersFromBackup();
+    });
     if (dc().preRestore) {
-      new Setting(this.containerEl).addButton((b) =>
-        b.setButtonText(t("dc.action.undoRestore")).onClick(() => {
-          launch(async () => {
-            await this.plugin.undoLastCounterRestore();
-            this.redraw();
-          });
-        }),
-      );
+      addMirrorButton(t("dc.action.undoRestore"), () => {
+        launch(async () => {
+          await this.plugin.undoLastCounterRestore();
+          this.redraw();
+        });
+      });
     }
 
     const statusSetting = new Setting(this.containerEl).setName(t("settings.dcMirrorStatus"));

@@ -1,4 +1,5 @@
 import {
+  COUNTER_WIDGET_PLACEMENTS,
   addCounterEvent,
   addDaysIso,
   addMonthsClamped,
@@ -8,6 +9,7 @@ import {
   calendarBreakdown,
   changeCounterKind,
   clearEventFromSlots,
+  counterLabel,
   countersOfKind,
   defaultDayCountersSettings,
   deleteCounterEvent,
@@ -33,11 +35,13 @@ import {
   repeatDescription,
   resolveCounter,
   sanitizeCounterColor,
+  sanitizeCounterEmoji,
   sanitizeCounterEvent,
   sanitizeDayCounters,
   setSlotCount,
   slotEvents,
   sortCounters,
+  splitGraphemes,
   todayIso,
   updateCounterEvent,
 } from "../dayCounters";
@@ -604,6 +608,7 @@ describe("v14 -> v15 migration and defaults", () => {
       style: "cards",
       labelFormat: "title",
       timeFormat: "expanded",
+      widgetPlacement: "auto",
       showInSidebar: true,
       showInFullCalendar: false,
       collapsed: false,
@@ -651,6 +656,94 @@ describe("linked note and mirror path rename", () => {
     });
     expect(kept.events).toHaveLength(1);
     expect(kept.events[0].notePath).toBe("Deleted/Note.md");
+  });
+});
+
+describe("1.3.1: widget placement, compound emoji and labels", () => {
+  it("defaults placement to auto and sanitizes invalid values", () => {
+    expect(COUNTER_WIDGET_PLACEMENTS).toEqual(["auto", "above", "below"]);
+    expect(defaultDayCountersSettings().widgetPlacement).toBe("auto");
+    expect(sanitizeDayCounters({}).widgetPlacement).toBe("auto");
+    expect(sanitizeDayCounters({ widgetPlacement: "bogus" }).widgetPlacement).toBe("auto");
+    expect(sanitizeDayCounters({ widgetPlacement: "above" }).widgetPlacement).toBe("above");
+    expect(sanitizeDayCounters({ widgetPlacement: "below" }).widgetPlacement).toBe("below");
+    const migrated = migrateSettings({
+      settingsVersion: 14,
+      dayCounters: { events: [], showInSidebar: true },
+    }).settings.dayCounters;
+    expect(migrated.widgetPlacement).toBe("auto");
+  });
+
+  it("keeps simple and compound emoji sequences whole and sanitizes a grapheme limit", () => {
+    const samples = [
+      "🎄",
+      "❤️",
+      "❤️‍🔥",
+      "👨‍👩‍👧‍👦",
+      "👍🏽",
+      "🏳️‍🌈",
+      "🏳️‍⚧️",
+      "1️⃣",
+      "🇷🇺",
+      "🧑‍💻",
+      "👩‍❤️‍💋‍👨",
+    ];
+    for (const sample of samples) {
+      expect(splitGraphemes(sample)).toHaveLength(1);
+      expect(sanitizeCounterEmoji(sample)).toBe(sample);
+    }
+    const saved = sanitizeCounterEvent({
+      kind: "countdown",
+      id: "c",
+      title: "Family",
+      date: "2026-01-01",
+      emoji: "👨‍👩‍👧‍👦",
+    });
+    expect(saved?.emoji).toBe("👨‍👩‍👧‍👦");
+    // 17 compound graphemes -> 16 whole graphemes, never a half sequence.
+    const many = Array.from({ length: 17 }, () => "👨‍👩‍👧‍👦").join("");
+    const clean = sanitizeCounterEmoji(many);
+    expect(splitGraphemes(clean)).toHaveLength(16);
+    expect(splitGraphemes(clean).every((g) => g === "👨‍👩‍👧‍👦")).toBe(true);
+    expect(sanitizeCounterEmoji("  🎄\u0000 ")).toBe("🎄");
+    expect(sanitizeCounterEmoji("")).toBe("");
+    expect(sanitizeCounterEmoji(null)).toBe("");
+  });
+
+  it("persists compound emoji through settings migration/reload", () => {
+    const reloaded = migrateSettings({
+      settingsVersion: 15,
+      dayCounters: {
+        events: [
+          {
+            kind: "countup",
+            id: "family",
+            title: "Семья",
+            date: "2026-01-01",
+            emoji: "👨‍👩‍👧‍👦",
+            order: 0,
+          },
+        ],
+        slots: ["family", null, null],
+        slotCount: 1,
+        showInSidebar: true,
+      },
+    }).settings.dayCounters;
+    expect(reloaded.events[0].emoji).toBe("👨‍👩‍👧‍👦");
+    expect(reloaded.slots).toEqual(["family", null, null]);
+  });
+
+  it("formats labels by labelFormat and falls back to the title without emoji", () => {
+    const withEmoji = countdown({ title: "Новый год", emoji: "🎄" });
+    expect(counterLabel(withEmoji, "emoji")).toBe("🎄");
+    expect(counterLabel(withEmoji, "title")).toBe("Новый год");
+    expect(counterLabel(withEmoji, "emoji-title")).toBe("🎄 Новый год");
+    const noEmoji = countdown({ title: "Запуск", emoji: "" });
+    expect(counterLabel(noEmoji, "emoji")).toBe("Запуск");
+    expect(counterLabel(noEmoji, "emoji-title")).toBe("Запуск");
+    const compound = countdown({ title: "Семья", emoji: "👨‍👩‍👧‍👦" });
+    expect(counterLabel(compound, "emoji")).toBe("👨‍👩‍👧‍👦");
+    expect(counterLabel(compound, "emoji-title")).toBe("👨‍👩‍👧‍👦 Семья");
   });
 });
 

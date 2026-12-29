@@ -243,6 +243,67 @@ describe("validation and parser robustness", () => {
   });
 });
 
+describe("1.3.0 / 1.3.1 snapshot compatibility and emoji", () => {
+  it("extracts old 1.3.0 snapshots without widgetPlacement as auto", () => {
+    const snap = buildCounterSnapshot(settingsWith());
+    const { widgetPlacement: _drop, ...old } = snap;
+    void _drop;
+    expect("widgetPlacement" in old).toBe(false);
+    const block = `${COUNTER_BACKUP_START}\n## Legasy\n\`\`\`json\n${JSON.stringify(old)}\n\`\`\`\n${COUNTER_BACKUP_END}`;
+    const ex = extractCounterBackup(block);
+    expect(ex.error).toBeNull();
+    expect(ex.snapshot?.widgetPlacement).toBe("auto");
+    expect(ex.snapshot?.events.map((e) => e.id)).toEqual(["c1", "u1"]);
+  });
+
+  it("includes widgetPlacement in new snapshots and restores it on replace, keeping it on merge", () => {
+    const current = settingsWith([countdown({ id: "c1", title: "Current" })]);
+    expect(current.widgetPlacement).toBe("auto");
+    const backupSettings = sanitizeDayCounters({
+      ...settingsWith([
+        countdown({ id: "c1", title: "Backup" }),
+        countup({ id: "u2", title: "New" }),
+      ]),
+      widgetPlacement: "below",
+    });
+    const backup = buildCounterSnapshot(backupSettings);
+    expect(backup.widgetPlacement).toBe("below");
+    const block = renderCounterBackupBlock(backup, { lang: "en", resolveDaily });
+    const ex = extractCounterBackup(block);
+    expect(ex.error).toBeNull();
+    expect(ex.snapshot?.widgetPlacement).toBe("below");
+
+    const merge = applyCounterRestore(current, backup, "merge", "2026-12-29");
+    expect(merge.settings.widgetPlacement).toBe("auto");
+    const replace = applyCounterRestore(current, backup, "replace", "2026-12-29");
+    expect(replace.settings.widgetPlacement).toBe("below");
+    expect(replace.settings.events.map((e) => e.id)).toEqual(["c1", "u2"]);
+  });
+
+  it("rejects invalid widgetPlacement values in snapshots", () => {
+    const snap = buildCounterSnapshot(settingsWith());
+    expect(validateCounterSnapshot({ ...snap, widgetPlacement: "sideways" })).toEqual({
+      ok: false,
+      error: "invalid",
+    });
+  });
+
+  it("keeps compound emoji intact in human and machine backup parts", () => {
+    const settings = settingsWith([
+      countdown({ id: "family", title: "Семья", emoji: "👨‍👩‍👧‍👦" }),
+      countup({ id: "fire", title: "Fire", emoji: "❤️‍🔥" }),
+    ]);
+    const snap = buildCounterSnapshot(settings);
+    const block = renderCounterBackupBlock(snap, { lang: "ru", resolveDaily });
+    expect(block).toContain("👨‍👩‍👧‍👦");
+    expect(block).toContain("❤️‍🔥");
+    const ex = extractCounterBackup(block);
+    expect(ex.error).toBeNull();
+    expect(ex.snapshot?.events.find((e) => e.id === "family")?.emoji).toBe("👨‍👩‍👧‍👦");
+    expect(ex.snapshot?.events.find((e) => e.id === "fire")?.emoji).toBe("❤️‍🔥");
+  });
+});
+
 describe("restore preview and strategies", () => {
   it("previews counts, additions and ID conflicts", () => {
     const current = [countdown({ id: "c1", title: "Changed" }), countdown({ id: "old", title: "Old" })];

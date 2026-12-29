@@ -1,10 +1,11 @@
-import { Modal, Setting } from "obsidian";
+import { Modal, Setting, setIcon } from "obsidian";
 import type { App } from "obsidian";
 
 import { createDateField } from "src/ui/dateField";
 import type { IDateField } from "src/ui/dateField";
 import { FileSuggest } from "src/ui/fileSuggest";
 import { launch } from "src/ui/launch";
+import { EmojiPicker, readEmojiInputValue } from "src/ui/emojiPicker";
 import { t } from "src/core/i18n";
 import type { I18nKey } from "src/core/i18n";
 import type { DateFieldFormat } from "src/core/dateField";
@@ -16,6 +17,7 @@ import {
   clampRepeatEvery,
   emptyCounterEvent,
   sanitizeCounterColor,
+  sanitizeCounterEmoji,
   todayIso,
   validateCounterEventShape,
 } from "src/core/dayCounters";
@@ -41,6 +43,8 @@ export class DayCounterModal extends Modal {
   private noteValue: string;
   private noteError!: HTMLElement;
   private noteDescEl!: HTMLElement;
+  private emojiInput: HTMLInputElement | null = null;
+  private emojiPicker = new EmojiPicker();
 
   constructor(
     app: App,
@@ -67,6 +71,8 @@ export class DayCounterModal extends Modal {
   }
 
   private render(): void {
+    this.emojiPicker.close(false);
+    this.emojiInput = null;
     const { contentEl } = this;
     contentEl.empty();
     contentEl.addClass("cwt-dc-editor");
@@ -85,7 +91,10 @@ export class DayCounterModal extends Modal {
         d.setValue(this.draft.kind);
         d.onChange((v) => {
           if (v === "countdown" || v === "countup") {
-            this.draft = changeCounterKind(this.draft, v);
+            const liveEmoji = sanitizeCounterEmoji(
+              readEmojiInputValue(this.emojiInput, this.draft.emoji),
+            );
+            this.draft = changeCounterKind({ ...this.draft, emoji: liveEmoji }, v);
             this.render();
           }
         });
@@ -112,6 +121,8 @@ export class DayCounterModal extends Modal {
       value: this.draft.date,
       format: this.options.dateFormat,
       label: t("dc.editor.date"),
+      className: "cwt-dc-field-group cwt-dc-date-field",
+      iconLeading: true,
       onChange: (iso) => {
         if (iso) {
           this.draft.date = iso;
@@ -122,19 +133,54 @@ export class DayCounterModal extends Modal {
     this.dateError = contentEl.createDiv({ cls: "cwt-dc-field-error" });
     this.hideError(this.dateError);
 
-    // emoji
-    new Setting(contentEl)
+    // emoji: picker button on the left + free text input (paste/system panel work)
+    const emojiSetting = new Setting(contentEl)
       .setName(t("dc.editor.emoji"))
-      .setDesc(t("dc.editor.emojiDesc"))
-      .addText((text) => {
-        text.setPlaceholder("🎄");
-        text.setValue(this.draft.emoji);
-        text.inputEl.maxLength = 16;
-        text.inputEl.setAttr("aria-label", t("dc.editor.emoji"));
-        text.onChange((v) => {
-          this.draft.emoji = v;
-        });
+      .setDesc(t("dc.editor.emojiDesc"));
+    const emojiGroup = emojiSetting.controlEl.createDiv({
+      cls: "cwt-dc-field-group cwt-dc-emoji-field",
+    });
+    const emojiBtn = emojiGroup.createEl("button", {
+      cls: "clickable-icon cwt-dc-emoji-btn",
+      attr: {
+        type: "button",
+        "aria-label": t("dc.editor.emojiPick"),
+        title: t("dc.editor.emojiPick"),
+      },
+    });
+    setIcon(emojiBtn, "smile");
+    const emojiInput = emojiGroup.createEl("input", {
+      cls: "cwt-dc-emoji-input",
+      attr: {
+        type: "text",
+        placeholder: t("dc.editor.emojiPlaceholder"),
+        "aria-label": t("dc.editor.emoji"),
+        autocomplete: "off",
+        spellcheck: "false",
+      },
+    });
+    emojiInput.value = this.draft.emoji;
+    this.emojiInput = emojiInput;
+    const syncEmoji = () => {
+      this.draft.emoji = sanitizeCounterEmoji(emojiInput.value);
+    };
+    emojiInput.addEventListener("input", syncEmoji);
+    emojiInput.addEventListener("change", syncEmoji);
+    emojiInput.addEventListener("compositionend", syncEmoji);
+    emojiInput.addEventListener("blur", syncEmoji);
+    emojiBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      syncEmoji();
+      this.emojiPicker.toggle(emojiBtn, {
+        onSelect: (emoji) => {
+          emojiInput.value = emoji;
+          this.draft.emoji = sanitizeCounterEmoji(emoji);
+          emojiInput.dispatchEvent(new Event("input", { bubbles: true }));
+          emojiInput.focus();
+        },
       });
+    });
 
     // color
     const colorSetting = new Setting(contentEl).setName(t("dc.editor.color"));
@@ -369,7 +415,9 @@ export class DayCounterModal extends Modal {
       ...this.draft,
       title,
       date: dateVal,
-      emoji: this.draft.emoji.trim(),
+      emoji: sanitizeCounterEmoji(
+        readEmojiInputValue(this.emojiInput, this.draft.emoji),
+      ),
       notePath,
       color: this.draft.color,
     };
@@ -395,6 +443,8 @@ export class DayCounterModal extends Modal {
   }
 
   onClose(): void {
+    this.emojiPicker.close(false);
+    this.emojiInput = null;
     this.contentEl.empty();
   }
 }

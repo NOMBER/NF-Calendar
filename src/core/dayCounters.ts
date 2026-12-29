@@ -20,6 +20,7 @@ export type CounterStyle = "chips" | "cards";
 export type CounterLabelFormat = "emoji" | "emoji-title" | "title";
 export type CounterTimeFormat = "days" | "expanded";
 export type CounterSort = "manual" | "date" | "days";
+export type CounterWidgetPlacement = "auto" | "above" | "below";
 export type CounterLang = "en" | "ru";
 
 export const COUNTER_KINDS: readonly CounterKind[] = ["countdown", "countup"];
@@ -41,6 +42,11 @@ export const COUNTER_STYLES: readonly CounterStyle[] = ["chips", "cards"];
 export const COUNTER_LABEL_FORMATS: readonly CounterLabelFormat[] = ["emoji", "emoji-title", "title"];
 export const COUNTER_TIME_FORMATS: readonly CounterTimeFormat[] = ["days", "expanded"];
 export const COUNTER_SORTS: readonly CounterSort[] = ["manual", "date", "days"];
+export const COUNTER_WIDGET_PLACEMENTS: readonly CounterWidgetPlacement[] = [
+  "auto",
+  "above",
+  "below",
+];
 
 export const MAX_COUNTER_EVENTS = 1000;
 export const MAX_SLOTS = 3;
@@ -95,6 +101,8 @@ export interface IDayCountersSettings {
   style: CounterStyle;
   labelFormat: CounterLabelFormat;
   timeFormat: CounterTimeFormat;
+  /** Where the sidebar widget goes: auto (header preferred), above or below grid. */
+  widgetPlacement: CounterWidgetPlacement;
   showInSidebar: boolean;
   showInFullCalendar: boolean;
   collapsed: boolean;
@@ -117,6 +125,7 @@ export function defaultDayCountersSettings(): IDayCountersSettings {
     style: "chips",
     labelFormat: "emoji-title",
     timeFormat: "days",
+    widgetPlacement: "auto",
     showInSidebar: false,
     showInFullCalendar: false,
     collapsed: false,
@@ -664,6 +673,43 @@ export function sanitizeCounterColor(v: unknown): CounterColor | null {
   return null;
 }
 
+/** Split text into user-perceived characters (keeps ZWJ/modifier/VS sequences whole). */
+export function splitGraphemes(text: string): string[] {
+  if (typeof text !== "string" || text === "") return [];
+  const Segmenter = (
+    Intl as unknown as {
+      Segmenter?: new (
+        locales?: string | string[],
+        options?: { granularity: "grapheme" },
+      ) => { segment(input: string): Iterable<{ segment: string }> };
+    }
+  ).Segmenter;
+  if (Segmenter) {
+    const seg = new Segmenter(undefined, { granularity: "grapheme" });
+    return Array.from(seg.segment(text), (part) => part.segment);
+  }
+  return Array.from(text);
+}
+
+/** Keep whole emoji sequences; never slice surrogate pairs or ZWJ sequences. */
+export function sanitizeCounterEmoji(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  // eslint-disable-next-line no-control-regex -- strip C0 controls and DEL from persisted strings
+  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  if (!cleaned) return "";
+  return splitGraphemes(cleaned).slice(0, MAX_COUNTER_EMOJI).join("");
+}
+
+/** Label shown on a counter chip/card according to the label format setting. */
+export function counterLabel(
+  event: Pick<CounterEvent, "emoji" | "title">,
+  format: CounterLabelFormat,
+): string {
+  if (format === "title") return event.title;
+  if (format === "emoji") return event.emoji || event.title;
+  return event.emoji ? `${event.emoji} ${event.title}` : event.title;
+}
+
 export function newCounterId(): string {
   return `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -722,7 +768,7 @@ export function sanitizeCounterEvent(  raw: unknown,
     id,
     title,
     date,
-    emoji: str(raw.emoji, MAX_COUNTER_EMOJI).trim(),
+    emoji: sanitizeCounterEmoji(raw.emoji),
     color: sanitizeCounterColor(raw.color),
     notePath: safeNote,
     archived: raw.archived === true,
@@ -797,6 +843,9 @@ export function sanitizeDayCounters(raw: unknown, configDir = ""): IDayCountersS
       ? raw.labelFormat
       : d.labelFormat,
     timeFormat: isOneOf(raw.timeFormat, COUNTER_TIME_FORMATS) ? raw.timeFormat : d.timeFormat,
+    widgetPlacement: isOneOf(raw.widgetPlacement, COUNTER_WIDGET_PLACEMENTS)
+      ? raw.widgetPlacement
+      : d.widgetPlacement,
     showInSidebar: raw.showInSidebar === true,
     showInFullCalendar: raw.showInFullCalendar === true,
     collapsed: raw.collapsed === true,
