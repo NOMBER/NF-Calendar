@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.1 — UI polish & Day Counters fixes
+
+- **Settings navigation**: the table of contents is no longer sticky and takes less vertical space; links are grouped into three compact localized columns (📅 Calendar, 📝 Notes, ⚙️ Management) with an automatic 2/1-column layout on narrow screens. Section headings share one left edge and each has a small arrow-up button that scrolls the plugin settings container back to the contents (not the main app).
+- **Meta note backup actions**: Choose location / Open meta note / Update now / Restore / Undo restore moved to a wrapping `.cwt-button-row` so long button labels no longer overflow their Setting.
+- **Emoji picker**: the shared countdown/countup editor has a local offline emoji picker button next to the field with thematic categories, RU/EN name/keyword search, choose/replace/remove and manual input/paste/system-panel support. Compound ZWJ/skin-tone/variation-selector/keycap/flag sequences are kept whole (no code-unit truncation). A distinct placeholder no longer looks like a selected Christmas tree.
+- **Emoji saving fix**: the editor reads the live emoji input value at save time (including composition input) and keeps it across direction switches/edits; emoji now reliably appear on manager cards, in the slot picker, in matching widget label modes and in the meta note snapshot.
+- **Editor grid**: date and emoji fields share the same right-aligned width; the calendar icon is on the left of the date field and the emoji picker button on the left of the emoji input; the colour palette and linked-note field wrap/adapt in narrow modals and on mobile.
+- **Widget placement fix**: the fallback row is found before the calendar grid even inside nested obsidian-calendar-ui containers and is never appended below the calendar as a fallback. New setting **Placement in sidebar calendar**: Auto (header preferred), Above calendar or Below calendar (saved in settings and in meta-note snapshots; old 1.3.0 snapshots load as Auto). Width estimation now uses the actual label mode (emoji-only does not reserve the full title), collapsed state, occupied slots and measured navigation controls; order buttons stay compact until hover/focus while remaining visible on touch; row alignment no longer forces centering.
+- **Performance**: changing only Day Counters settings updates the widget without ticking calendar cells or re-rendering the upcoming list; ResizeObserver layout is width-gated/debounced and repeated mounts stay idempotent.
+- Local-only, no new dependencies, plugin id `nf-calendar` and minimum Obsidian 1.8.7 unchanged; settings schema v15 and backup snapshots stay backward compatible with 1.3.0.
+
 ## 1.3.0 — Day Counters / Счётчики дней
 
 - **Day Counters catalog**: a standalone module with two kinds of events — **Countdown** (“to the event”) and **Count up** (“since the event”). Events are created and edited by the user and do not depend on the holidays folder, Important days or other plugins. Settings version 15; existing settings migrate unchanged.

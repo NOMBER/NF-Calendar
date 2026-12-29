@@ -1,5 +1,7 @@
 # Архитектура NF-Calendar
 
+**1.3.1 (UI polish):** нелипкое оглавление настроек в 3 колонках (адаптив 2/1) + кнопки «к оглавлению» у заголовков; `settingsNav.ts` (группы и прокрутка правильного контейнера); `.cwt-button-row` для действий мета-заметки; локальный `emojiCatalog.ts` + `emojiPicker.ts` (без сети/CDN, составные эмодзи); `counterLabel`/`sanitizeCounterEmoji` (grapheme-safe); `widgetPlacement` (`auto`/`above`/`below`) в настройках и snapshot с обратной совместимостью; `dayCountersLayout.ts` ищет `.calendar` внутри вложенных контейнеров, никогда не добавляет верхнюю строку в конец, учитывает labelFormat/collapsed/занятые слоты/реальную ширину навигации; `view.ts` не тикает сетку при изменении только Day Counters.
+
 **1.3.0 (settings v15):** модуль счётчиков дней `core/dayCounters.ts` (модели, строгие ISO-даты, повторения, состояния, форматирование, слоты), `core/counterBackup.ts` (версионированный снимок, маркированный блок, восстановление), `io/counterBackup.ts` (доступ к vault, безопасное зеркало, статусы), `ui/dayCounters.ts` + `ui/dayCountersLayout.ts` (виджет и раскладка), `ui/dayCountersView.ts` (менеджер `nf-calendar-day-counters`), `ui/modals/dayCounter.ts`, `slotPicker.ts`, `counterBackup.ts`. Один общий lifecycle в `main.ts` (таймер/focus/visibility для локальной даты, reconcile автоархива, очередь зеркала). `ISettings.dayCounters` добавляется миграцией 14 → 15; старые поля не меняются.
 
 **2.12.0:** `IRandomPrefs.ranges[]` (union pick / dedupe), dice quick-open + `openRandomSaved` menu item (default hidden), Organize buttons use `.cwt-button-row`.
@@ -37,7 +39,10 @@ src/
 └── ui/                Интерфейс
     ├── view.ts          Панель календаря (ItemView) + Svelte-компонент Calendar.svelte
     ├── dayCounters.ts   Компактный виджет счётчиков (слоты, выбор, drag/reorder, collapse), без перерисовки сетки
-    ├── dayCountersLayout.ts Чистый выбор раскладки (шапка/строка) и идемпотентный монтаж в DOM
+    ├── dayCountersLayout.ts Чистый выбор раскладки (шапка/над/под) и идемпотентный монтаж в DOM, поиск вложенной сетки
+    ├── emojiCatalog.ts  Локальный офлайн-каталог эмодзи (категории, поиск RU/EN, составные последовательности)
+    ├── emojiPicker.ts   Всплывающий локальный выбор эмодзи (без сети/CDN), ручной ввод и composition
+    ├── settingsNav.ts   Три группы оглавления настроек и прокрутка правильного контейнера
     ├── dayCountersView.ts ItemView менеджера счётчиков (вкладки, поиск, сортировка, карточки, действия)
     ├── counterState.ts  Svelte-хранилища локальной даты, ревизии и статуса зеркала счётчиков
     ├── menus.ts         Меню ⋯, контекстные меню дня, недели и заголовка месяца
