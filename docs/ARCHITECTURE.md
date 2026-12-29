@@ -1,5 +1,7 @@
 # Архитектура NF-Calendar
 
+**1.3.4 (minimal header counters):** `DayCountersWidget` keeps only the plain-text `compactEl` (no `contentEl`, disclosure or permanent panel); clicking/tapping/contextmenu on a `.cwt-dc-compact-item` opens the exclusive Obsidian popup menu (replace slot event, open note, go to date, move left/right, manager) while drag-and-drop stays available. A scoped high-specificity button reset overrides Obsidian's `button:not(.clickable-icon)` background/box-shadow. `compactHeaderFits` compares the actual rendered free header width against the rendered strip width (8 px title gap + 4 px slack); only a genuine lack of space moves the strip to one compact row above the grid, while explicit `widgetPlacement` above/below still overrides. Full calendar reuses the same compact strip. No schema/snapshot changes.
+
 **1.3.3 (persistent compact values):** `formatCompactSignedDays` (minus/plus, localized d/д, plain zero); `DayCountersWidget.compactEl` always shows the selected 1–3 event emoji/title + signed values with a subtle fixed-size disclosure button; `contentEl` remains the rich expanded controls and is detached only when collapsed; `chooseCompactPlacement`/`estimateCompactStripWidth` + `placeCounterHeaderItem` move the compact block to a row above when it does not fit (and keep explicit above/below modes); expanded content is placed separately so compact values never jump. No schema/snapshot changes.
 
 **1.3.2 (critical fix):** `createDateField` splits multi-token `className` before `addClass()` (Obsidian `DOMTokenList.add` threw `InvalidCharacterError` with a space, blocking editor opening); `DayCountersWidget` split into fixed compact `toggleEl` + separately placed `contentEl` (stable header toggle, content per widgetPlacement); reorder arrows overlay without width changes and only render for 2+ counters; picker arrow always visible; duplicate `title` tooltips removed where `aria-label` is used.
@@ -42,7 +44,7 @@ src/
 │   └── external.ts      Единственное место, где читаются настройки Daily Notes / Periodic Notes (импорт, миграция)
 └── ui/                Интерфейс
     ├── view.ts          Панель календаря (ItemView) + Svelte-компонент Calendar.svelte
-    ├── dayCounters.ts   Компактный виджет счётчиков (слоты, выбор, drag/reorder, collapse), без перерисовки сетки
+    ├── dayCounters.ts   Минимальный компактный виджет счётчиков (текстовые значения + popup-меню действий, drag/reorder), без перерисовки сетки
     ├── dayCountersLayout.ts Чистый выбор раскладки (шапка/над/под) и идемпотентный монтаж в DOM, поиск вложенной сетки
     ├── emojiCatalog.ts  Локальный офлайн-каталог эмодзи (категории, поиск RU/EN, составные последовательности)
     ├── emojiPicker.ts   Всплывающий локальный выбор эмодзи (без сети/CDN), ручной ввод и composition

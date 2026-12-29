@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.4 — Minimal header Day Counters
+
+- **Plain inline header counters**: compact values are now only plain theme-aware text (~11–12 px) between the month title and navigation, with an 8 px gap after the title and 6 px between counters; countdown stays soft blue with a minus, countup soft green with a plus, user event colours and the no-emoji title fallback remain. No frames, backgrounds, disclosure, hourglass or permanent extra controls remain.
+- **Fixed visible backing from 1.3.3**: Obsidian's core `button:not(.clickable-icon)` rule (0,1,1 specificity) was overriding `.cwt-dc-compact-item` (0,1,0), so the themed button background (`--interactive-normal`) and `--input-shadow` box-shadow still rendered behind each compact value. A scoped high-specificity reset (`appearance: none`, transparent background, no border/box-shadow, zero padding) and hover/focus reset now win in real Obsidian 1.15.1 (verified computed styles: transparent background, `box-shadow: none`, 12 px text).
+- **Compact popup menu instead of expanded block**: removed the persistent expanded rich controls, duplicate `contentEl` and disclosure button. Clicking/tapping or right-clicking a counter opens one Obsidian menu with replace slot event, open linked note, go to date, move left/right (when 2+ counters) and open manager; drag-and-drop reordering still works. The menu is anchored to the counter and leaves the calendar grid geometry unchanged; keyboard activation uses the native button and mobile tap/long-press the same menu.
+- **Actual free-space placement**: Auto mode measures the real rendered nav/header free width and the real rendered compact strip width (with the 8 px title gap and 4 px slack) instead of heuristic thresholds; a single short counter stays inline whenever the actual sidebar permits it and only then moves to one compact row above the grid. Explicit Above/Below placement is unchanged. Full calendar uses the same minimal compact strip.
+- **Tests**: preserved all existing tests and added regression coverage for plain inline styling/no legacy panel, menu actions/disabled edge reorder/localization, full-calendar minimal mode, real width/fit threshold and drag reorder. 33 suites / 396 tests pass; TypeScript, svelte-check, ESLint and Rollup build pass. Settings schema v15, backup snapshot v1 and all unrelated plugin features are unchanged.
+
 ## 1.3.3 — Persistent compact Day Counters
 
 - **Persistent values instead of an icon/count button**: the compact area always shows actual signed values of the selected 1–3 events (mixed countdown/countup), for example `🎄 −3d`, `🐇 +128d`, `💻 +365d`. Collapsing hides only the expanded rich controls; the compact values remain visible.
