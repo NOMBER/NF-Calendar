@@ -1,6 +1,6 @@
 {
   "name": "nf-calendar",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "description": "Calendar + daily/weekly/monthly notes with weekday and rule-based templates, important days, day counters, statistics and full calendar with photo memories (fork of liamcain/obsidian-calendar-plugin)",
   "author": "Nomber (fork of Calendar by Liam Cain)",
   "main": "main.js",

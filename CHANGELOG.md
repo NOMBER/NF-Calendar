@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.3 — Persistent compact Day Counters
+
+- **Persistent values instead of an icon/count button**: the compact area always shows actual signed values of the selected 1–3 events (mixed countdown/countup), for example `🎄 −3d`, `🐇 +128d`, `💻 +365d`. Collapsing hides only the expanded rich controls; the compact values remain visible.
+- **Natural header look**: removed the frame/background and permanent hourglass from the compact button; each compact item shows the user's emoji (or a compact title fallback) plus the signed days. Subtle hover feedback, uniform small gaps between counters, 8 px gap from the month title, no layout jumps.
+- **Direction clarity**: countdown uses a minus sign and a soft theme-adaptive blue accent; countup uses a plus sign and soft green accent; user event colours still apply. Units are localized (`d` / `д`); day zero is shown as plain `0d` / `0 д` (never signed zero).
+- **Expanded controls preserved**: the existing rich expanded content (picker arrow, reorder arrows, drag-and-drop, alignment/style/label/time settings, note opening) is unchanged and toggled by a subtle chevron disclosure button that keeps its size and does not move the compact values. From one counter no reorder arrows appear; touch controls remain available.
+- **Adaptive placement**: compact values stay between the month title and navigation when they fit and move as a block to a compact row above the calendar grid when space is short (or below/above when explicitly selected in Placement). Full calendar keeps persistent compact values and hides only expanded content when collapsed. Settings schema v15 and backup snapshot format remain unchanged and backward compatible.
+- **Tests**: all 388 existing tests preserved; added regression tests for mixed directions, 1–3 compact values, zero-day, RU/EN units, long titles/large values, disclosure collapse/expand, header re-creation (month change), compact width estimation, full calendar compact/collapsed state and custom colours.
+
 ## 1.3.2 — Critical fix & UI polish
 
 - **Fixed P0: Day Counters editor failed to open** with “Could not open the window. Try again from the command palette.” The date field wrapper received `className: "cwt-dc-field-group cwt-dc-date-field"` as one argument to Obsidian's `addClass()`, which forwards tokens to `DOMTokenList.add()` and throws `InvalidCharacterError` on a class token containing a space; the error bubbled from `DayCounterModal.onOpen()` through the existing `plugin.show()` timeout handler. `createDateField` now splits class names into separate tokens before calling `addClass()`, and all other new `addClass()` calls were audited (single tokens or separate variadic arguments). Regression tests use strict DOMTokenList semantics.
