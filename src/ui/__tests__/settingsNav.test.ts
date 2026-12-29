@@ -101,5 +101,26 @@ describe("settings nav groups and scroll container", () => {
       "if (!prev || settingsWithoutDayCounters(prev) !== settingsWithoutDayCounters(val))",
     );
     expect(viewSource).not.toContain("calendarEl.append(row)");
+
+    // 1.3.2: stable compact toggle with 2-4px gap, overlay arrows, single tooltip.
+    const navToggleBlock =
+      /\.cwt-view\s+\.nav\s+\.cwt-dc-toggle\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
+    const margin = /margin-left:\s*(\d+)px/.exec(navToggleBlock);
+    expect(margin).not.toBeNull();
+    expect(Number(margin?.[1])).toBeGreaterThanOrEqual(2);
+    expect(Number(margin?.[1])).toBeLessThanOrEqual(4);
+    const moveWrapBlock = /\.cwt-dc-move-wrap\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
+    expect(moveWrapBlock).toContain("position: absolute");
+    const pickBlock = /\.cwt-dc-pick\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
+    expect(pickBlock).toContain("opacity: 1");
+    expect(pickBlock).not.toContain("display: none");
+    const managerSource = fs.readFileSync(
+      path.join(__dirname, "../dayCountersView.ts"),
+      "utf8",
+    );
+    expect(source).not.toContain('"aria-label": label, title: label');
+    expect(managerSource).not.toContain('"aria-label": label, title: label');
+    const pickerSource = fs.readFileSync(path.join(__dirname, "../emojiPicker.ts"), "utf8");
+    expect(pickerSource).not.toContain(".title =");
   });
 });

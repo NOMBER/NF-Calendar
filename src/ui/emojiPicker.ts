@@ -103,7 +103,6 @@ export class EmojiPicker {
       btn.className = "cwt-dc-emoji-tab";
       btn.setAttribute("data-category", cat);
       btn.setAttribute("role", "tab");
-      btn.title = t(`emoji.cat.${cat}` as I18nKey);
       btn.setAttribute("aria-label", t(`emoji.cat.${cat}` as I18nKey));
       const glyph = doc.createElement("span");
       glyph.className = "cwt-dc-emoji-tab-glyph";
@@ -252,8 +251,7 @@ export class EmojiPicker {
       btn.textContent = entry.emoji;
       btn.setAttribute("data-emoji", entry.emoji);
       const name = lang === "ru" ? entry.nameRu : entry.nameEn;
-      btn.setAttribute("aria-label", name);
-      btn.title = `${entry.nameRu} / ${entry.nameEn}`;
+      btn.setAttribute("aria-label", `${name} (${entry.nameRu} / ${entry.nameEn})`);
       btn.addEventListener("click", () => {
         const select = this.onSelect;
         this.close();

@@ -350,7 +350,7 @@ export default class DayCountersView extends ItemView {
     ) => {
       const b = actions.createEl("button", {
         cls: `cwt-dc-action clickable-icon ${opts.cls || ""}`,
-        attr: { type: "button", "aria-label": label, title: label },
+        attr: { type: "button", "aria-label": label },
       });
       setIcon(b, icon);
       b.disabled = !!opts.disabled;

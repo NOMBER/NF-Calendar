@@ -209,7 +209,6 @@ export class CalendarSettingsTab extends PluginSettingTab {
         attr: {
           type: "button",
           "aria-label": t("settings.backToTop"),
-          title: t("settings.backToTop"),
         },
       });
       setIcon(back, "arrow-up");
@@ -1588,7 +1587,7 @@ export class CalendarSettingsTab extends PluginSettingTab {
     ) => {
       const b = btns.createEl("button", {
         cls: `clickable-icon cwt-dc-action ${cls}`,
-        attr: { type: "button", "aria-label": label, title: label },
+        attr: { type: "button", "aria-label": label },
       });
       setIcon(b, icon);
       b.disabled = disabled;

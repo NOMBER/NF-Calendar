@@ -15,6 +15,7 @@ import { DayCountersWidget } from "../dayCounters";
 import {
   chooseCounterPlacement,
   estimateCounterWidgetWidth,
+  placeCounterToggle,
   placeCounterWidget,
   resolveCounterPlacement,
 } from "../dayCountersLayout";
@@ -91,12 +92,13 @@ function installDomHelpers(): void {
     this.remove();
     return this;
   };
-  proto.addClass = function (this: Element, cls: string) {
-    for (const c of cls.split(/\s+/).filter(Boolean)) this.classList.add(c);
+  proto.addClass = function (this: Element, ...classes: string[]) {
+    // Match Obsidian/DOMTokenList semantics: a token with whitespace throws.
+    for (const cls of classes) this.classList.add(cls);
     return this;
   };
-  proto.removeClass = function (this: Element, cls: string) {
-    for (const c of cls.split(/\s+/).filter(Boolean)) this.classList.remove(c);
+  proto.removeClass = function (this: Element, ...classes: string[]) {
+    for (const cls of classes) this.classList.remove(cls);
     return this;
   };
   proto.toggleClass = function (this: Element, cls: string, force?: boolean) {
@@ -199,17 +201,48 @@ describe("DayCountersWidget DOM", () => {
     const p = makePlugin(baseDc());
     const w = widget(p);
     for (let i = 0; i < 4; i++) w.update();
-    const slots = w.el.querySelectorAll(".cwt-dc-slot");
+    expect(w.toggleEl.querySelector(".cwt-dc-toggle-count")?.textContent).toBe("2");
+    expect(w.toggleEl.getAttribute("aria-label")).toBe("Collapse day counters");
+    expect(w.toggleEl.getAttribute("aria-expanded")).toBe("true");
+    const slots = w.contentEl.querySelectorAll(".cwt-dc-slot");
     expect(slots).toHaveLength(2);
     expect(slots[0].getAttribute("data-kind")).toBe("countdown");
     expect(slots[1].getAttribute("data-kind")).toBe("countup");
     expect(slots[0].textContent).toContain("🎄 Новый год");
     expect(slots[0].textContent).toContain("1 d");
     expect(slots[1].textContent).toContain("5 d");
-    expect(w.el.querySelectorAll(".cwt-dc-dir[data-icon='hourglass']")).toHaveLength(1);
-    expect(w.el.querySelectorAll(".cwt-dc-dir[data-icon='history']")).toHaveLength(1);
-    expect(w.el.querySelectorAll(".cwt-dc-pick")).toHaveLength(2);
-    expect(w.el.querySelectorAll(".cwt-dc-move")).toHaveLength(4);
+    expect(w.contentEl.querySelectorAll(".cwt-dc-dir[data-icon='hourglass']")).toHaveLength(1);
+    expect(w.contentEl.querySelectorAll(".cwt-dc-dir[data-icon='history']")).toHaveLength(1);
+    expect(w.contentEl.querySelectorAll(".cwt-dc-pick")).toHaveLength(2);
+    expect(w.contentEl.querySelectorAll(".cwt-dc-move")).toHaveLength(4);
+  });
+
+  it("uses one visual tooltip per control (aria-label only, no duplicate title)", () => {
+    const p = makePlugin(baseDc());
+    const w = widget(p);
+    w.update();
+    const controls = [
+      w.toggleEl,
+      ...Array.from(w.contentEl.querySelectorAll<HTMLElement>("button")),
+    ];
+    for (const el of controls) {
+      expect(el.getAttribute("aria-label")).toBeTruthy();
+      expect(el.hasAttribute("title")).toBe(false);
+    }
+  });
+
+  it("shows no reorder arrows when only one counter is visible", () => {
+    const dc = baseDc();
+    dc.slotCount = 1;
+    dc.slots = ["c1", null, null];
+    const p = makePlugin(dc);
+    const w = widget(p);
+    w.update();
+    expect(w.contentEl.querySelectorAll(".cwt-dc-slot")).toHaveLength(1);
+    expect(w.contentEl.querySelectorAll(".cwt-dc-move")).toHaveLength(0);
+    expect(w.contentEl.querySelectorAll(".cwt-dc-move-wrap")).toHaveLength(0);
+    // Primary picker arrow stays available.
+    expect(w.contentEl.querySelectorAll(".cwt-dc-pick")).toHaveLength(1);
   });
 
   it("body click opens the note/date and does not bubble to title/nav; picker is separate", async () => {
@@ -224,16 +257,15 @@ describe("DayCountersWidget DOM", () => {
     title.addEventListener("click", titleClick);
     const navClick = jest.fn();
     nav.addEventListener("click", navClick);
-    nav.append(title);
-    title.after(w.el);
-    expect(title.contains(w.el)).toBe(false);
-    w.el.querySelector<HTMLButtonElement>(".cwt-dc-body")?.click();
+    nav.append(title, w.toggleEl, w.contentEl);
+    expect(title.contains(w.contentEl)).toBe(false);
+    w.contentEl.querySelector<HTMLButtonElement>(".cwt-dc-body")?.click();
     await flush();
     expect(p.openCounterNote).toHaveBeenCalledTimes(1);
     expect((p.openCounterNote.mock.calls[0][0] as { id: string }).id).toBe("c1");
     expect(navClick).not.toHaveBeenCalled();
     expect(titleClick).not.toHaveBeenCalled();
-    w.el.querySelectorAll<HTMLButtonElement>(".cwt-dc-pick")[1].click();
+    w.contentEl.querySelectorAll<HTMLButtonElement>(".cwt-dc-pick")[1].click();
     await flush();
     expect(p.show).toHaveBeenCalledTimes(1);
     expect(p.openCounterNote).toHaveBeenCalledTimes(1);
@@ -241,12 +273,13 @@ describe("DayCountersWidget DOM", () => {
     expect(titleClick).toHaveBeenCalledTimes(1);
   });
 
-  it("collapse hides slots and persists per-variant state; expand brings them back", async () => {
+  it("toggle stays the same compact element while content is hidden/restored; state persists per variant", async () => {
     const dc = baseDc();
     const p = makePlugin(dc);
     const w = widget(p);
     w.update();
-    w.el.querySelector<HTMLButtonElement>(".cwt-dc-collapse")?.click();
+    const toggle = w.toggleEl;
+    toggle.click();
     await flush();
     expect(p.writeOptions).toHaveBeenCalledTimes(1);
     const patch = (p.writeOptions.mock.calls[0][0] as (o: unknown) => unknown)({
@@ -257,13 +290,25 @@ describe("DayCountersWidget DOM", () => {
 
     p.options.dayCounters = { ...dc, collapsed: true };
     w.update();
-    expect(w.el.querySelectorAll(".cwt-dc-slot")).toHaveLength(0);
-    w.el.querySelector<HTMLButtonElement>(".cwt-dc-expand")?.click();
+    expect(w.toggleEl).toBe(toggle);
+    expect(w.toggleEl.getAttribute("aria-label")).toBe("Expand day counters");
+    expect(w.toggleEl.getAttribute("aria-expanded")).toBe("false");
+    expect(w.toggleEl.querySelector(".cwt-dc-toggle-count")?.textContent).toBe("2");
+    expect(w.contentEl.querySelectorAll(".cwt-dc-slot")).toHaveLength(0);
+    expect(w.contentEl.isConnected).toBe(false);
+    expect(w.contentEl.textContent).not.toContain("Новый год");
+
+    w.toggleEl.click();
     await flush();
     const expandPatch = (p.writeOptions.mock.calls[1][0] as (o: unknown) => unknown)({
       dayCounters: { ...dc, collapsed: true },
     }) as { dayCounters: { collapsed: boolean } };
     expect(expandPatch.dayCounters.collapsed).toBe(false);
+    p.options.dayCounters = { ...dc, ...expandPatch.dayCounters };
+    w.update();
+    expect(w.contentEl.querySelectorAll(".cwt-dc-slot")).toHaveLength(2);
+    expect(w.contentEl.textContent).toContain("🎄 Новый год");
+    expect(w.contentEl.textContent).toContain("💎 Запуск");
   });
 
   it("moves a slot with the accessible up/down buttons and clears empty widget", async () => {
@@ -271,7 +316,7 @@ describe("DayCountersWidget DOM", () => {
     const p = makePlugin(dc);
     const w = widget(p);
     w.update();
-    const moveButtons = w.el.querySelectorAll<HTMLButtonElement>(".cwt-dc-move");
+    const moveButtons = w.contentEl.querySelectorAll<HTMLButtonElement>(".cwt-dc-move");
     moveButtons[1].click(); // move slot 0 right
     await flush();
     const patch = (p.writeOptions.mock.calls[0][0] as (o: unknown) => unknown)({
@@ -279,13 +324,14 @@ describe("DayCountersWidget DOM", () => {
     }) as { dayCounters: { slots: Array<string | null> } };
     expect(patch.dayCounters.slots.slice(0, 2)).toEqual(["u1", "c1"]);
 
-    // Disabled widget detaches completely (no empty space).
+    // Disabled widget detaches toggle and content completely (no empty space).
     const host = document.createElement("div");
-    host.append(w.el);
+    host.append(w.toggleEl, w.contentEl);
     p.options.dayCounters = { ...dc, showInSidebar: false };
     w.update();
-    expect(w.el.isConnected).toBe(false);
-    expect(host.childElementCount).toBe(0);
+    expect(w.toggleEl.isConnected).toBe(false);
+    expect(w.contentEl.isConnected).toBe(false);
+    expect(w.toggleEl.classList.contains("is-visible")).toBe(false);
   });
 
   it("supports cards style, label fallbacks and full-calendar toggle", () => {
@@ -296,20 +342,21 @@ describe("DayCountersWidget DOM", () => {
     dc.events[1].emoji = "";
     const p = makePlugin(dc);
     const full = widget(p, "full");
-    full.update();
-    expect(full.el.isConnected).toBe(false);
+    expect(full.update()).toBe(false);
+    expect(full.toggleEl.classList.contains("is-visible")).toBe(false);
     p.options.dayCounters = {
       ...dc,
       showInFullCalendar: true,
       labelFormat: "emoji",
       events: dc.events.map((e) => (e.id === "u1" ? { ...e, emoji: "" } : e)),
     };
-    full.update();
-    expect(full.el.classList.contains("is-cards")).toBe(true);
-    expect(full.el.querySelectorAll(".cwt-dc-slot")).toHaveLength(2);
+    expect(full.update()).toBe(true);
+    expect(full.contentEl.classList.contains("is-cards")).toBe(true);
+    expect(full.contentEl.querySelectorAll(".cwt-dc-slot")).toHaveLength(2);
     // emoji-only falls back to title when there is no emoji
-    expect(full.el.querySelectorAll(".cwt-dc-label")[1].textContent).toBe("Запуск");
+    expect(full.contentEl.querySelectorAll(".cwt-dc-label")[1].textContent).toBe("Запуск");
   });
+
   it("supports all label formats, alignment classes and compound emoji", () => {
     const base = baseDc();
     base.events = base.events.map((e) =>
@@ -320,9 +367,9 @@ describe("DayCountersWidget DOM", () => {
         const p = makePlugin({ ...base, labelFormat: format, align, style: "chips" });
         const w = widget(p);
         w.update();
-        expect(w.el.classList.contains(`is-align-${align}`)).toBe(true);
-        expect(w.el.classList.contains("is-chips")).toBe(true);
-        const label = w.el.querySelectorAll(".cwt-dc-label")[0].textContent;
+        expect(w.contentEl.classList.contains(`is-align-${align}`)).toBe(true);
+        expect(w.contentEl.classList.contains("is-chips")).toBe(true);
+        const label = w.contentEl.querySelectorAll(".cwt-dc-label")[0].textContent;
         if (format === "emoji") expect(label).toBe("👨‍👩‍👧‍👦");
         if (format === "emoji-title") expect(label).toBe("👨‍👩‍👧‍👦 Семья");
         if (format === "title") expect(label).toBe("Семья");
@@ -335,11 +382,11 @@ describe("DayCountersWidget DOM", () => {
     const p = makePlugin({ ...dc, collapsed: true });
     const w = widget(p);
     w.update();
-    expect(w.el.querySelector(".cwt-dc-expand")).not.toBeNull();
-    expect(w.el.querySelectorAll(".cwt-dc-slot")).toHaveLength(0);
-    expect(w.el.textContent).not.toContain("Новый год");
-    expect(w.el.querySelector(".cwt-dc-expand-count")?.textContent).toBe("2");
-    w.el.querySelector<HTMLButtonElement>(".cwt-dc-expand")?.click();
+    expect(w.toggleEl.getAttribute("aria-label")).toBe("Expand day counters");
+    expect(w.contentEl.querySelectorAll(".cwt-dc-slot")).toHaveLength(0);
+    expect(w.contentEl.textContent).not.toContain("Новый год");
+    expect(w.toggleEl.querySelector(".cwt-dc-toggle-count")?.textContent).toBe("2");
+    w.toggleEl.click();
     await flush();
     const patch = (p.writeOptions.mock.calls[0][0] as (o: unknown) => unknown)({
       dayCounters: { ...dc, collapsed: true },
@@ -347,9 +394,9 @@ describe("DayCountersWidget DOM", () => {
     expect(patch.dayCounters.collapsed).toBe(false);
     p.options.dayCounters = { ...dc, ...patch.dayCounters };
     w.update();
-    expect(w.el.querySelectorAll(".cwt-dc-slot")).toHaveLength(2);
-    expect(w.el.textContent).toContain("🎄 Новый год");
-    expect(w.el.textContent).toContain("💎 Запуск");
+    expect(w.contentEl.querySelectorAll(".cwt-dc-slot")).toHaveLength(2);
+    expect(w.contentEl.textContent).toContain("🎄 Новый год");
+    expect(w.contentEl.textContent).toContain("💎 Запуск");
   });
 });
 
@@ -373,7 +420,7 @@ describe("sidebar placement (jsdom)", () => {
     ).toBe("header");
     expect(
       chooseCounterPlacement({
-        panelWidth: 400,
+        panelWidth: 380,
         reservedWidth: 180,
         slots: [{ label: "Очень длинное название события", valueText: "1 d" }],
         style: "cards",
@@ -501,7 +548,7 @@ describe("sidebar placement (jsdom)", () => {
     expect(widgetEl.parentElement).toBe(row);
   });
 
-  it("keeps a titleRight menu button right after the title when mounting in header", () => {
+  it("keeps the compact toggle right after the title and still mounts header content idempotently", () => {
     const calendarEl = document.createElement("div");
     const nav = document.createElement("div");
     nav.className = "nav";
@@ -515,14 +562,73 @@ describe("sidebar placement (jsdom)", () => {
     const grid = document.createElement("table");
     grid.className = "calendar";
     calendarEl.append(nav, grid);
+    const toggleEl = document.createElement("button");
     const widgetEl = document.createElement("div");
     const row = document.createElement("div");
     for (let i = 0; i < 3; i++) {
-      placeCounterWidget({ widget: widgetEl, calendarEl, row, placement: "header" });
+      expect(placeCounterToggle(calendarEl, toggleEl)).toBe(true);
+      placeCounterWidget({ widget: widgetEl, calendarEl, row, placement: "header", after: toggleEl });
     }
-    expect(Array.from(nav.children)).toEqual([title, menu, widgetEl, right]);
+    expect(Array.from(nav.children)).toEqual([title, toggleEl, menu, widgetEl, right]);
+    expect(title.contains(toggleEl)).toBe(false);
     expect(widgetEl.parentElement).toBe(nav);
-    expect(title.contains(widgetEl)).toBe(false);
+    expect(row.isConnected).toBe(false);
+  });
+
+  it("keeps the compact toggle fixed in the header while content moves above/below", () => {
+    const calendarEl = document.createElement("div");
+    const container = document.createElement("div");
+    container.id = "calendar-container";
+    container.className = "container";
+    const nav = document.createElement("div");
+    nav.className = "nav";
+    const title = document.createElement("div");
+    title.className = "title";
+    const right = document.createElement("div");
+    right.className = "right-nav";
+    nav.append(title, right);
+    const grid = document.createElement("table");
+    grid.className = "calendar";
+    container.append(nav, grid);
+    calendarEl.append(container);
+    const toggleEl = document.createElement("button");
+    const contentEl = document.createElement("div");
+    const row = document.createElement("div");
+    row.className = "cwt-dc-row";
+
+    placeCounterToggle(calendarEl, toggleEl);
+    placeCounterWidget({ widget: contentEl, calendarEl, row, placement: "above" });
+    expect(Array.from(nav.children)).toEqual([title, toggleEl, right]);
+    expect(toggleEl.previousElementSibling).toBe(title);
+    expect(row.parentElement).toBe(container);
+    expect(row.nextElementSibling).toBe(grid);
+    expect(contentEl.parentElement).toBe(row);
+
+    placeCounterWidget({ widget: contentEl, calendarEl, row, placement: "below" });
+    expect(Array.from(nav.children)).toEqual([title, toggleEl, right]);
+    expect(toggleEl.previousElementSibling).toBe(title);
+    expect(row.parentElement).toBe(calendarEl);
+    expect(row.previousElementSibling).toBe(container);
+    expect(contentEl.parentElement).toBe(row);
+    expect(calendarEl.querySelectorAll(".cwt-dc-row")).toHaveLength(1);
+  });
+
+  it("header without right-nav places content after the compact toggle", () => {
+    const calendarEl = document.createElement("div");
+    const nav = document.createElement("div");
+    nav.className = "nav";
+    const title = document.createElement("div");
+    title.className = "title";
+    nav.append(title);
+    const grid = document.createElement("table");
+    grid.className = "calendar";
+    calendarEl.append(nav, grid);
+    const toggleEl = document.createElement("button");
+    const widgetEl = document.createElement("div");
+    const row = document.createElement("div");
+    placeCounterToggle(calendarEl, toggleEl);
+    placeCounterWidget({ widget: widgetEl, calendarEl, row, placement: "header", after: toggleEl });
+    expect(Array.from(nav.children)).toEqual([title, toggleEl, widgetEl]);
   });
 
   it("finds the grid inside real nested obsidian-calendar-ui containers (above, never appended)", () => {

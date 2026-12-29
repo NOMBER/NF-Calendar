@@ -78,6 +78,12 @@ describe("EmojiPicker DOM", () => {
       "smileys",
     );
     expect(document.querySelectorAll(".cwt-dc-emoji-item").length).toBeGreaterThan(10);
+    for (const btn of Array.from(
+      document.querySelectorAll<HTMLButtonElement>(".cwt-dc-emoji-tab, .cwt-dc-emoji-item"),
+    )) {
+      expect(btn.getAttribute("aria-label")).toBeTruthy();
+      expect(btn.hasAttribute("title")).toBe(false);
+    }
 
     // Switch category.
     const holidaysTab = document.querySelector<HTMLButtonElement>(

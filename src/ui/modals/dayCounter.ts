@@ -145,7 +145,6 @@ export class DayCounterModal extends Modal {
       attr: {
         type: "button",
         "aria-label": t("dc.editor.emojiPick"),
-        title: t("dc.editor.emojiPick"),
       },
     });
     setIcon(emojiBtn, "smile");

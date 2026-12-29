@@ -33,99 +33,114 @@ export function hasVisibleCounterSlots(
 }
 
 /**
- * Compact Day Counters widget for the sidebar calendar header (with a
- * narrow-panel fallback row) and the full calendar. The root element is
- * created once; views move it between their hosts. update() only touches
- * this widget's own DOM and never re-renders the calendar grid.
+ * Compact Day Counters widget. It exposes two stable elements:
+ *  - toggleEl: the small fixed-size button next to the month title / in the
+ *    full-calendar host (same size/position collapsed or expanded);
+ *  - contentEl: slot chips/cards, placed by the view according to the
+ *    placement setting and detached while collapsed.
+ * Views own placement; update() only rebuilds these two elements' content.
  */
 export class DayCountersWidget {
-  readonly el: HTMLElement;
+  readonly toggleEl: HTMLButtonElement;
+  readonly contentEl: HTMLElement;
 
   constructor(
     private plugin: CalendarPlugin,
     private variant: DayCountersVariant,
   ) {
-    this.el = createDiv({
-      cls: "cwt-dc-widget",
+    this.toggleEl = createEl("button", {
+      cls: `cwt-dc-toggle cwt-dc-toggle-${variant}`,
+      attr: { type: "button" },
+    });
+    this.toggleEl.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      launch(() => this.toggleCollapsed());
+    });
+    this.contentEl = createDiv({
+      cls: `cwt-dc-widget cwt-dc-content cwt-dc-${variant}`,
       attr: { role: "region", "aria-label": t("dc.widget.aria") },
     });
-    this.el.addClass(`cwt-dc-${variant}`);
   }
 
   destroy(): void {
-    this.el.detach();
-    this.el.empty();
+    this.toggleEl.detach();
+    this.contentEl.detach();
+    this.toggleEl.empty();
+    this.contentEl.empty();
   }
 
-  update(): void {
+  private isCollapsed(dc: IDayCountersSettings): boolean {
+    return this.variant === "sidebar" ? dc.collapsed : dc.collapsedFull;
+  }
+
+  isExpanded(): boolean {
+    return !this.isCollapsed(this.plugin.options.dayCounters);
+  }
+
+  /** Rebuild the compact toggle and (when expanded) slot content. */
+  update(): boolean {
     const dc = this.plugin.options.dayCounters;
     const today = get(counterToday);
     const lang = getLanguage();
-    this.el.empty();
-    this.el.toggleClass("is-cards", dc.style === "cards");
-    this.el.toggleClass("is-chips", dc.style !== "cards");
-    this.el.removeClass("is-align-left");
-    this.el.removeClass("is-align-center");
-    this.el.removeClass("is-align-right");
-    this.el.addClass(`is-align-${dc.align}`);
-
+    this.toggleEl.empty();
+    this.contentEl.empty();
+    this.contentEl.removeClass("is-align-left");
+    this.contentEl.removeClass("is-align-center");
+    this.contentEl.removeClass("is-align-right");
     const active = hasVisibleCounterSlots(dc, today, this.variant);
+    this.toggleEl.toggleClass("is-visible", active);
+    this.contentEl.toggleClass("is-visible", active);
     if (!active) {
-      this.el.removeClass("is-visible");
-      this.el.detach();
-      return;
+      this.contentEl.remove();
+      return false;
     }
-    this.el.addClass("is-visible");
-    const collapsed = this.variant === "sidebar" ? dc.collapsed : dc.collapsedFull;
+
+    const entries = slotEvents(dc, today);
+    const collapsed = this.isCollapsed(dc);
+
+    // Compact button: same icon/count/size in both states, one tooltip via aria-label.
+    setIcon(
+      this.toggleEl.createSpan({ cls: "cwt-dc-toggle-icon", attr: { "aria-hidden": "true" } }),
+      "hourglass",
+    );
+    this.toggleEl.createSpan({
+      cls: "cwt-dc-toggle-count",
+      text: String(entries.length),
+    });
+    this.toggleEl.setAttr(
+      "aria-label",
+      t(collapsed ? "dc.widget.expand" : "dc.widget.collapse"),
+    );
+    this.toggleEl.setAttr("aria-expanded", String(!collapsed));
+    this.toggleEl.toggleClass("is-expanded", !collapsed);
+
+    this.contentEl.toggleClass("is-cards", dc.style === "cards");
+    this.contentEl.toggleClass("is-chips", dc.style !== "cards");
+    this.contentEl.addClass(`is-align-${dc.align}`);
 
     if (collapsed) {
-      const expand = this.el.createEl("button", {
-        cls: "cwt-dc-expand clickable-icon",
-        attr: {
-          type: "button",
-          "aria-label": t("dc.widget.expand"),
-          title: t("dc.widget.expand"),
-        },
-      });
-      setIcon(expand, "hourglass");
-      expand.createSpan({ cls: "cwt-dc-expand-count", text: String(slotEvents(dc, today).length) });
-      expand.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        launch(() => this.setCollapsed(false));
-      });
-      return;
+      this.contentEl.remove();
+      return true;
     }
 
-    const bar = this.el.createDiv("cwt-dc-bar");
+    const bar = this.contentEl.createDiv("cwt-dc-bar");
     const slotsEl = bar.createDiv("cwt-dc-slots");
-    const entries = slotEvents(dc, today);
+    const showMove = entries.length > 1;
     for (const { slot, event } of entries) {
-      this.renderSlot(slotsEl, slot, event, dc, today, lang);
+      this.renderSlot(slotsEl, slot, event, dc, today, lang, showMove);
     }
-
-    const collapse = bar.createEl("button", {
-      cls: "cwt-dc-collapse clickable-icon",
-      attr: {
-        type: "button",
-        "aria-label": t("dc.widget.collapse"),
-        title: t("dc.widget.collapse"),
-      },
-    });
-    setIcon(collapse, "chevron-up");
-    collapse.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      launch(() => this.setCollapsed(true));
-    });
+    return true;
   }
 
-  private setCollapsed(collapsed: boolean): Promise<void> {
+  private toggleCollapsed(): Promise<void> {
+    const collapsed = this.isCollapsed(this.plugin.options.dayCounters);
+    const next = !collapsed;
     return this.plugin.writeOptions((old) => ({
       dayCounters:
         this.variant === "sidebar"
-          ? { ...old.dayCounters, collapsed }
-          : { ...old.dayCounters, collapsedFull: collapsed },
+          ? { ...old.dayCounters, collapsed: next }
+          : { ...old.dayCounters, collapsedFull: next },
     }));
   }
 
@@ -136,6 +151,7 @@ export class DayCountersWidget {
     dc: IDayCountersSettings,
     today: string,
     lang: "en" | "ru",
+    showMove: boolean,
   ): void {
     const resolved = resolveCounter(event, today);
     const chip = parent.createDiv({
@@ -156,7 +172,6 @@ export class DayCountersWidget {
       attr: {
         type: "button",
         "aria-label": tip,
-        title: tip,
       },
     });
     const dir = body.createSpan({ cls: "cwt-dc-dir", attr: { "aria-hidden": "true" } });
@@ -175,34 +190,38 @@ export class DayCountersWidget {
       launch(() => this.plugin.openCounterNote(event));
     });
 
-    const moveWrap = chip.createSpan("cwt-dc-move-wrap");
-    const mkMove = (dir: -1 | 1, icon: string, label: string) => {
-      const b = moveWrap.createEl("button", {
-        cls: "cwt-dc-move clickable-icon",
-        attr: { type: "button", "aria-label": label, title: label },
-      });
-      setIcon(b, icon);
-      if (slot + dir < 0 || slot + dir >= dc.slotCount) b.disabled = true;
-      b.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        launch(() =>
-          this.plugin.writeOptions((old) => ({
-            dayCounters: moveSlot(old.dayCounters, slot, dir),
-          })),
-        );
-      });
-      return b;
-    };
-    mkMove(-1, "chevron-left", t("settings.menuUp"));
-    mkMove(1, "chevron-right", t("settings.menuDown"));
+    // Overlay reorder controls: visible on hover/focus (always on touch via
+    // CSS), absolutely positioned so showing them never changes slot width.
+    if (showMove) {
+      const moveWrap = chip.createSpan("cwt-dc-move-wrap");
+      const mkMove = (dir: -1 | 1, icon: string, label: string) => {
+        const b = moveWrap.createEl("button", {
+          cls: "cwt-dc-move clickable-icon",
+          attr: { type: "button", "aria-label": label },
+        });
+        setIcon(b, icon);
+        if (slot + dir < 0 || slot + dir >= dc.slotCount) b.disabled = true;
+        b.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          launch(() =>
+            this.plugin.writeOptions((old) => ({
+              dayCounters: moveSlot(old.dayCounters, slot, dir),
+            })),
+          );
+        });
+        return b;
+      };
+      mkMove(-1, "chevron-left", t("settings.menuUp"));
+      mkMove(1, "chevron-right", t("settings.menuDown"));
+    }
 
+    // Primary picker arrow: always visible and prominent, separate from the body click.
     const pick = chip.createEl("button", {
       cls: "cwt-dc-pick clickable-icon",
       attr: {
         type: "button",
         "aria-label": t("dc.widget.choose"),
-        title: t("dc.widget.choose"),
       },
     });
     setIcon(pick, "chevron-down");
@@ -212,7 +231,7 @@ export class DayCountersWidget {
       this.plugin.show(new SlotPickerModal(this.plugin.app, this.plugin, slot));
     });
 
-    // Drag and drop reordering (mouse/desktop); up/down buttons cover touch.
+    // Drag and drop reordering (mouse/desktop); buttons cover keyboard/touch.
     chip.addEventListener("dragstart", (e) => {
       e.dataTransfer?.setData("text/plain", String(slot));
       chip.addClass("is-dragging");

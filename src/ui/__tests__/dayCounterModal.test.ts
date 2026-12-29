@@ -21,7 +21,6 @@ jest.mock(
       modalEl: HTMLElement;
       titleEl: HTMLElement;
       contentEl: HTMLElement;
-      onClose: (() => void) | null = null;
       constructor(app: unknown) {
         this.app = app;
         this.modalEl = document.createElement("div");
@@ -30,8 +29,9 @@ jest.mock(
         this.modalEl.append(this.titleEl, this.contentEl);
         document.body.append(this.modalEl);
       }
+      onClose(): void {}
       close(): void {
-        this.onClose?.();
+        this.onClose();
         this.modalEl.remove();
       }
     }
@@ -184,8 +184,9 @@ jest.mock(
 );
 
 import { setLanguage, t } from "src/core/i18n";
+import { createDateField } from "src/ui/dateField";
 import { DayCounterModal } from "src/ui/modals/dayCounter";
-import type { CounterEvent, ICountdownEvent } from "src/core/dayCounters";
+import type { CounterEvent, CounterKind, ICountdownEvent } from "src/core/dayCounters";
 import type { App } from "obsidian";
 
 type CreateOpts = {
@@ -257,12 +258,13 @@ function installDomHelpers(): void {
     this.remove();
     return this;
   };
-  proto.addClass = function (this: Element, cls: string) {
-    for (const c of cls.split(/\s+/).filter(Boolean)) this.classList.add(c);
+  proto.addClass = function (this: Element, ...classes: string[]) {
+    // Real Obsidian forwards each argument to DOMTokenList.add(); spaces throw.
+    for (const cls of classes) this.classList.add(cls);
     return this;
   };
-  proto.removeClass = function (this: Element, cls: string) {
-    for (const c of cls.split(/\s+/).filter(Boolean)) this.classList.remove(c);
+  proto.removeClass = function (this: Element, ...classes: string[]) {
+    for (const cls of classes) this.classList.remove(cls);
     return this;
   };
   proto.toggleClass = function (this: Element, cls: string, force?: boolean) {
@@ -306,7 +308,7 @@ function findSetting(root: HTMLElement, name: string): HTMLElement {
   return item;
 }
 
-function openModal(existing: CounterEvent | null = null) {
+function openModal(existing: CounterEvent | null = null, kind: CounterKind = "countdown") {
   const saved: CounterEvent[] = [];
   const onSave = jest.fn((ev: CounterEvent) => {
     saved.push(ev);
@@ -315,7 +317,7 @@ function openModal(existing: CounterEvent | null = null) {
     makeApp(),
     { dateFormat: "DD.MM.YYYY", configDir: ".obsidian", today: "2026-05-10", onSave },
     existing,
-    "countdown",
+    kind,
   );
   modal.onOpen();
   return { modal, onSave, saved };
@@ -331,6 +333,27 @@ beforeEach(() => {
 });
 
 describe("DayCounterModal emoji field and saving", () => {
+  it("P0 regression: multi-token className does not throw DOMException in createDateField", () => {
+    // Prove the test polyfill matches real DOMTokenList semantics.
+    const probe = document.createElement("div") as unknown as {
+      addClass: (...c: string[]) => void;
+    };
+    expect(() => probe.addClass("a b")).toThrow();
+    const parent = document.createElement("div");
+    const field = createDateField(parent, {
+      value: "2026-05-10",
+      format: "DD.MM.YYYY",
+      label: "Date",
+      className: "cwt-dc-field-group cwt-dc-date-field",
+      iconLeading: true,
+    });
+    const wrap = parent.querySelector(".cwt-date-field")!;
+    expect(wrap.classList.contains("cwt-dc-field-group")).toBe(true);
+    expect(wrap.classList.contains("cwt-dc-date-field")).toBe(true);
+    expect(wrap.firstElementChild?.classList.contains("cwt-date-picker-btn")).toBe(true);
+    expect(field.getValue()).toBe("2026-05-10");
+  });
+
   it("placeholder is distinct from the value; picker selection is saved", async () => {
     const { modal, onSave } = openModal();
     const emojiInput = modal.contentEl.querySelector<HTMLInputElement>(".cwt-dc-emoji-input")!;
@@ -430,6 +453,58 @@ describe("DayCounterModal emoji field and saving", () => {
     second.modal.contentEl.querySelector<HTMLButtonElement>(".mod-cta")?.click();
     await flush();
     expect(second.onSave.mock.calls[0][0].emoji).toBe("");
+  });
+
+  it("creates countdown and countup, changes the date, cancels without saving and reopens", async () => {
+    // New countdown + manual date field change (with the calendar icon on the left).
+    const first = openModal(null, "countdown");
+    const dateInput = first.modal.contentEl.querySelector<HTMLInputElement>(".cwt-date-input")!;
+    expect(dateInput.value).toBe("10.05.2026");
+    dateInput.value = "01.06.2026";
+    dateInput.dispatchEvent(new Event("change", { bubbles: true }));
+    const titleInput = findSetting(first.modal.contentEl, t("dc.editor.title")).querySelector("input")!;
+    titleInput.value = "Дата";
+    titleInput.dispatchEvent(new Event("input", { bubbles: true }));
+    const emojiBtn = first.modal.contentEl.querySelector<HTMLButtonElement>(".cwt-dc-emoji-btn")!;
+    expect(emojiBtn.getAttribute("aria-label")).toBe(t("dc.editor.emojiPick"));
+    expect(emojiBtn.hasAttribute("title")).toBe(false);
+    first.modal.contentEl.querySelector<HTMLButtonElement>(".mod-cta")?.click();
+    await flush();
+    expect(first.onSave).toHaveBeenCalledTimes(1);
+    expect(first.onSave.mock.calls[0][0]).toMatchObject({
+      kind: "countdown",
+      title: "Дата",
+      date: "2026-06-01",
+      emoji: "",
+    });
+
+    // New countup: repeat/after settings are not shown; cancel does not save.
+    const second = openModal(null, "countup");
+    expect(
+      second.modal.contentEl.querySelectorAll(".setting-item-name").length,
+    ).toBeGreaterThan(0);
+    const cancelBtn = second.modal.contentEl.querySelector<HTMLButtonElement>(
+      ".modal-button-container button",
+    );
+    expect(cancelBtn?.textContent).toBe(t("important.cancel"));
+    cancelBtn?.click();
+    expect(second.onSave).not.toHaveBeenCalled();
+    expect(second.modal.contentEl.childElementCount).toBe(0);
+
+    // Reopen editor after close and create a countup.
+    const third = openModal(null, "countup");
+    const title3 = findSetting(third.modal.contentEl, t("dc.editor.title")).querySelector("input")!;
+    title3.value = "Старт";
+    title3.dispatchEvent(new Event("input", { bubbles: true }));
+    third.modal.contentEl.querySelector<HTMLButtonElement>(".mod-cta")?.click();
+    await flush();
+    expect(third.onSave).toHaveBeenCalledTimes(1);
+    expect(third.onSave.mock.calls[0][0]).toMatchObject({
+      kind: "countup",
+      title: "Старт",
+      emoji: "",
+    });
+    expect("repeat" in third.onSave.mock.calls[0][0]).toBe(false);
   });
 
   it("puts the date calendar icon on the left and wraps palette/note controls in adaptive groups", () => {

@@ -1688,6 +1688,67 @@
 .cwt-dc-widget.is-align-center { justify-content: center; }
 .cwt-dc-widget.is-align-right { justify-content: flex-end; }
 
+/* Compact fixed-size toggle next to the month title; same size in both states. */
+.cwt-dc-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  width: auto;
+  min-width: 42px;
+  height: 24px;
+  padding: 2px 6px;
+  margin: 0;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background-color: var(--background-secondary);
+  color: var(--text-normal);
+  box-shadow: none;
+  font-size: var(--font-ui-smaller);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cwt-dc-toggle:hover,
+.cwt-dc-toggle:focus-visible {
+  background-color: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.cwt-dc-toggle.is-expanded {
+  border-color: var(--interactive-accent);
+}
+
+.cwt-dc-toggle-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cwt-dc-toggle-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.cwt-dc-toggle-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.cwt-view .nav .cwt-dc-toggle {
+  margin-left: 3px;
+}
+
+/* When the counter toggle is present keep the month title and navigation
+   buttons fixed while expanded content fills only the remaining space. */
+.cwt-view .nav:has(.cwt-dc-toggle) .title,
+.cwt-view .nav:has(.cwt-dc-toggle) .right-nav {
+  flex: 0 0 auto;
+}
+
 .cwt-dc-widget .cwt-dc-bar {
   display: flex;
   align-items: center;
@@ -1720,6 +1781,7 @@
 .cwt-dc-widget.is-align-right .cwt-dc-slots { justify-content: flex-end; }
 
 .cwt-dc-slot {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -1795,31 +1857,60 @@
 }
 
 .cwt-dc-pick,
-.cwt-dc-move,
-.cwt-dc-collapse {
+.cwt-dc-move {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
-  min-width: 20px;
-  padding: 2px;
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  padding: 3px;
+  border-radius: var(--radius-s);
   background: transparent;
   box-shadow: none;
+  color: var(--text-normal);
+}
+
+.cwt-dc-pick {
+  border: 1px solid var(--background-modifier-border);
+  background-color: var(--background-primary);
+  opacity: 1;
+  color: var(--text-normal);
+}
+
+.cwt-dc-move {
+  width: 19px;
+  height: 19px;
+  min-width: 19px;
+  padding: 2px;
   color: var(--text-muted);
 }
 
 .cwt-dc-pick:hover,
 .cwt-dc-move:hover,
-.cwt-dc-collapse:hover {
+.cwt-dc-pick:focus-visible,
+.cwt-dc-move:focus-visible {
   color: var(--text-normal);
   background-color: var(--background-modifier-hover);
 }
 
+/* Reorder buttons float over the chip, so showing them never changes width
+   or triggers a layout recalculation. */
 .cwt-dc-move-wrap {
+  position: absolute;
+  right: 24px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
   display: none;
   align-items: center;
-  opacity: 0.8;
+  gap: 0;
+  padding: 1px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background-color: var(--background-primary);
+  box-shadow: var(--shadow-s);
+  opacity: 1;
 }
 
 .cwt-dc-slot:hover .cwt-dc-move-wrap,
@@ -1827,7 +1918,7 @@
   display: inline-flex;
 }
 
-/* Touch devices keep visible accessible reorder buttons. */
+/* Touch devices keep visible accessible reorder buttons (overlay, no width change). */
 @media (hover: none), (pointer: coarse) {
   .cwt-dc-move-wrap {
     display: inline-flex;
@@ -1836,22 +1927,6 @@
 
 .cwt-dc-slot.is-dragging { opacity: 0.45; }
 .cwt-dc-slot.is-dragover { outline: 2px dashed var(--interactive-accent); }
-
-.cwt-dc-expand {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  width: auto;
-  height: auto;
-  padding: 2px 6px;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: var(--radius-s);
-  background-color: var(--background-secondary);
-  color: var(--text-muted);
-  font-size: var(--font-ui-smaller);
-}
-
-.cwt-dc-expand:hover { color: var(--text-normal); }
 
 .cwt-dc-row {
   display: block;
@@ -1877,10 +1952,22 @@
   min-width: 0;
 }
 
-.cwt-dc-fc-host.has-widget { display: block; }
+.cwt-dc-fc-host.has-widget {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
 
-.cwt-dc-fc-host .cwt-dc-widget {
-  width: 100%;
+.cwt-dc-fc-host .cwt-dc-toggle {
+  margin-left: 0;
+}
+
+.cwt-dc-fc-host .cwt-dc-content {
+  flex: 1 1 240px;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
   flex-wrap: wrap;
 }
 

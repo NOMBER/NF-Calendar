@@ -39,7 +39,8 @@ function textWidth(text: string, max = 160): number {
 
 export function estimateCounterWidgetWidth(input: ICounterPlacementInput): number {
   if (!input.slots.length) return 0;
-  if (input.collapsed) return 54;
+  // Collapsed state only shows the fixed compact toggle (measured separately).
+  if (input.collapsed) return 0;
   const minSlot = input.style === "cards" ? 92 : 58;
   const slotWidths = input.slots.map((slot) => {
     const labelW = slot.emojiOnly ? 24 : textWidth(slot.label, 160);
@@ -53,7 +54,7 @@ export function estimateCounterWidgetWidth(input: ICounterPlacementInput): numbe
   return (
     slotWidths.reduce((sum, width) => sum + width, 0) +
     4 * Math.max(0, slotWidths.length - 1) +
-    22
+    4
   );
 }
 
@@ -94,21 +95,39 @@ function placeHeader(
   widget: HTMLElement,
   row: HTMLElement,
   calendarEl: HTMLElement,
+  after?: HTMLElement,
 ): boolean {
   const nav = calendarEl.querySelector<HTMLElement>(".nav");
   const title = nav?.querySelector<HTMLElement>(".title");
   if (!nav || !title || title.parentElement !== nav) return false;
   const right = nav.querySelector<HTMLElement>(".right-nav");
   if (right && right.parentElement === nav) {
-    // Before right-nav: stays between the title and month controls and keeps
-    // a "titleRight" ⋯ button right after the title.
+    // Before right-nav: stays between the title/toggle and month controls.
     if (widget.parentElement !== nav || widget.nextElementSibling !== right) {
       nav.insertBefore(widget, right);
+    }
+  } else if (after && after.parentElement === nav) {
+    if (widget.parentElement !== nav || widget.previousElementSibling !== after) {
+      after.after(widget);
     }
   } else if (widget.parentElement !== nav || widget.previousElementSibling !== title) {
     title.after(widget);
   }
   if (row.parentElement) row.remove();
+  return true;
+}
+
+/** Keep the compact toggle fixed right after the month title (3px margin in CSS). */
+export function placeCounterToggle(
+  calendarEl: HTMLElement,
+  toggleEl: HTMLElement,
+): boolean {
+  const nav = calendarEl.querySelector<HTMLElement>(".nav");
+  const title = nav?.querySelector<HTMLElement>(".title");
+  if (!nav || !title || title.parentElement !== nav) return false;
+  if (toggleEl.parentElement !== nav || toggleEl.previousElementSibling !== title) {
+    title.after(toggleEl);
+  }
   return true;
 }
 
@@ -172,10 +191,12 @@ export function placeCounterWidget(opts: {
   calendarEl: HTMLElement;
   row: HTMLElement;
   placement: CounterPlacement;
+  /** Optional element to insert after when placing in header without right-nav. */
+  after?: HTMLElement;
 }): void {
-  const { widget, calendarEl, row, placement } = opts;
+  const { widget, calendarEl, row, placement, after } = opts;
   if (placement === "header") {
-    if (placeHeader(widget, row, calendarEl)) return;
+    if (placeHeader(widget, row, calendarEl, after)) return;
     // No usable nav/title: fall back to the row above the grid, never inside
     // the title and never below the calendar.
     placeAbove(widget, row, calendarEl);

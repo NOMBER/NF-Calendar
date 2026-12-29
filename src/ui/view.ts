@@ -27,7 +27,11 @@ import { applyColorVarsIn } from "./colors";
 import { TemplatePreview } from "./templatePreview";
 import { renderUpcoming } from "./upcoming";
 import { DayCountersWidget, hasVisibleCounterSlots } from "./dayCounters";
-import { placeCounterWidget, resolveCounterPlacement } from "./dayCountersLayout";
+import {
+  placeCounterToggle,
+  placeCounterWidget,
+  resolveCounterPlacement,
+} from "./dayCountersLayout";
 import {
   counterLabel,
   formatCounterFor,
@@ -193,10 +197,14 @@ export default class CalendarView extends ItemView {
       if (!this.menuButton.isConnected || (wantFull && !this.fullButton?.isConnected)) {
         this.placeMenuButton();
       }
+      const activeWidget = this.dayCountersWidget;
       if (
-        this.dayCountersWidget &&
+        activeWidget &&
         this.dayCounterActive() &&
-        !this.dayCountersWidget.el.isConnected
+        (!activeWidget.toggleEl.isConnected ||
+          (activeWidget.isExpanded() &&
+            activeWidget.contentEl.childElementCount > 0 &&
+            !activeWidget.contentEl.isConnected))
       ) {
         this.layoutDayCounters(false);
       }
@@ -376,11 +384,14 @@ export default class CalendarView extends ItemView {
     this.counterLayoutFrame = null;
   }
 
-  private measureNavReservedWidth(nav: HTMLElement | null, widgetEl: HTMLElement): number {
+  private measureNavReservedWidth(
+    nav: HTMLElement | null,
+    exclude: HTMLElement[],
+  ): number {
     if (!nav) return 0;
     let width = 0;
     for (const child of Array.from(nav.children)) {
-      if (child === widgetEl || !isHtmlElement(child)) continue;
+      if (exclude.includes(child as HTMLElement) || !isHtmlElement(child)) continue;
       width += child.offsetWidth || 0;
     }
     // Nav padding/gaps (Nav.svelte padding: 0 8px) + widget margins.
@@ -388,10 +399,10 @@ export default class CalendarView extends ItemView {
   }
 
   /**
-   * Idempotent placement of the Day Counters widget. Auto prefers the header
-   * between the month title and navigation, otherwise its own row above the
-   * grid; "above"/"below" follow the explicit user setting. Never inside
-   * `.nav .title` and never appended as a fallback for "above".
+   * Stable placement: the compact toggle stays directly after the month title
+   * at a fixed size in both states. Expanded slot content is placed according
+   * to widgetPlacement (auto header preferred, above or below the grid) and is
+   * detached while collapsed; navigation/title positions never move.
    */
   private layoutDayCounters(updateWidget: boolean): void {
     const widget = this.dayCountersWidget;
@@ -399,22 +410,60 @@ export default class CalendarView extends ItemView {
     if (!widget || !row || !this.calendarEl || !this.settings) {
       return;
     }
-    if (!this.dayCounterActive()) {
-      widget.el.detach();
+    const dc = this.settings.dayCounters;
+    const today = get(counterToday);
+    const active = hasVisibleCounterSlots(dc, today, "sidebar");
+    if (!active) {
+      widget.toggleEl.detach();
+      widget.contentEl.detach();
       row.detach();
       return;
     }
-    const dc = this.settings.dayCounters;
-    const today = get(counterToday);
-    const lang = getLanguage();
+    if (updateWidget || widget.toggleEl.childElementCount === 0) {
+      widget.update();
+    }
     const nav = this.calendarEl.querySelector<HTMLElement>(".nav");
     const panelWidth =
       nav?.clientWidth || this.calendarEl.clientWidth || this.contentEl.clientWidth || 0;
     this.lastCounterPanelWidth = this.calendarEl.clientWidth || panelWidth;
+
+    const togglePlaced = placeCounterToggle(this.calendarEl, widget.toggleEl);
+    if (!togglePlaced) {
+      // No usable nav/title (unusual host): keep the toggle in the row too.
+      if (dc.collapsed) {
+        widget.contentEl.detach();
+        row.replaceChildren();
+      } else if (widget.contentEl.parentElement !== row) {
+        row.replaceChildren();
+        row.append(widget.contentEl);
+      }
+      const placement = dc.widgetPlacement === "below" ? "below" : "above";
+      placeCounterWidget({
+        widget: widget.toggleEl,
+        calendarEl: this.calendarEl,
+        row,
+        placement,
+      });
+      row.prepend(widget.toggleEl);
+      return;
+    }
+
+    if (dc.collapsed) {
+      widget.contentEl.detach();
+      row.detach();
+      return;
+    }
+
+    const lang = getLanguage();
     const slots = slotEvents(dc, today);
+    const toggleWidth = widget.toggleEl.offsetWidth || 42;
+    const reservedWidth =
+      this.measureNavReservedWidth(nav, [widget.toggleEl, widget.contentEl]) +
+      toggleWidth +
+      3;
     const placement = resolveCounterPlacement(dc.widgetPlacement, {
       panelWidth,
-      reservedWidth: this.measureNavReservedWidth(nav, widget.el),
+      reservedWidth,
       slots: slots.map(({ event }) => ({
         label: counterLabel(event, dc.labelFormat),
         emojiOnly: dc.labelFormat === "emoji" && !!event.emoji,
@@ -426,17 +475,15 @@ export default class CalendarView extends ItemView {
         ),
       })),
       style: dc.style,
-      collapsed: dc.collapsed,
+      collapsed: false,
     });
     placeCounterWidget({
-      widget: widget.el,
+      widget: widget.contentEl,
       calendarEl: this.calendarEl,
       row,
       placement,
+      after: widget.toggleEl,
     });
-    if (updateWidget || widget.el.childElementCount === 0) {
-      widget.update();
-    }
   }
 
   private renderUpcoming(): void {

@@ -30,7 +30,13 @@ export function createDateField(
   },
 ): IDateField {
   const wrap = parent.createSpan("cwt-date-field");
-  if (opts.className) wrap.addClass(opts.className);
+  if (opts.className) {
+    // Obsidian's addClass() forwards tokens to DOMTokenList.add, which throws
+    // InvalidCharacterError if one argument contains spaces. Split explicitly.
+    for (const token of opts.className.split(/\s+/)) {
+      if (token) wrap.addClass(token);
+    }
+  }
   wrap.toggleClass("is-leading", !!opts.iconLeading);
   const inputEl = wrap.createEl("input", {
     type: "text",

@@ -193,15 +193,23 @@ export default class FullCalendarView extends ItemView {
       "full",
     );
     if (!active) {
-      widget.el.detach();
+      widget.toggleEl.detach();
+      widget.contentEl.detach();
       host.removeClass("has-widget");
       return;
     }
     host.addClass("has-widget");
-    if (widget.el.parentElement !== host) {
-      host.append(widget.el);
-    }
     widget.update();
+    if (widget.toggleEl.parentElement !== host) {
+      host.append(widget.toggleEl);
+    }
+    if (widget.isExpanded()) {
+      if (widget.contentEl.parentElement !== host) {
+        host.append(widget.contentEl);
+      }
+    } else {
+      widget.contentEl.detach();
+    }
   }
 
   onClose(): Promise<void> {
