@@ -1,20 +1,83 @@
 /** @jest-environment jsdom */
 jest.mock(
   "obsidian",
-  () => ({
-    setIcon: (el: HTMLElement, icon: string) => {
-      el.setAttribute("data-icon", icon);
-    },
-    Modal: class {},
-    Notice: class {},
-  }),
+  () => {
+    const menus: Array<Record<string, unknown>> = [];
+    class Menu {
+      static instances: Array<Record<string, unknown>> = menus;
+      items: Array<Record<string, unknown>> = [];
+      hidden = false;
+      hideCb: (() => void) | null = null;
+      constructor() {
+        Menu.instances.push(this as unknown as Record<string, unknown>);
+      }
+      addItem(cb: (item: Record<string, unknown>) => void): this {
+        const item: Record<string, unknown> = {
+          title: "",
+          icon: "",
+          disabled: false,
+          onClick: null,
+        };
+        item.setTitle = (v: string) => {
+          item.title = v;
+          return item;
+        };
+        item.setIcon = (v: string) => {
+          item.icon = v;
+          return item;
+        };
+        item.setDisabled = (v: boolean) => {
+          item.disabled = v;
+          return item;
+        };
+        item.onClick = (fn: () => void) => {
+          item.onClick = fn;
+          return item;
+        };
+        cb(item);
+        this.items.push(item);
+        return this;
+      }
+      addSeparator(): this {
+        this.items.push({ separator: true });
+        return this;
+      }
+      showAtPosition(pos: { x: number; y: number }): this {
+        (this as unknown as { pos: unknown }).pos = pos;
+        return this;
+      }
+      showAtMouseEvent(): this {
+        return this;
+      }
+      onHide(cb: () => void): this {
+        this.hideCb = cb;
+        return this;
+      }
+      hide(): void {
+        this.hidden = true;
+        this.hideCb?.();
+      }
+    }
+    return {
+      setIcon: (el: HTMLElement, icon: string) => {
+        el.setAttribute("data-icon", icon);
+      },
+      Menu,
+      Modal: class {},
+      Notice: class {},
+    };
+  },
   { virtual: true },
 );
 
+import { Menu } from "obsidian";
 import { DayCountersWidget } from "../dayCounters";
 import {
+  COMPACT_ITEM_GAP,
+  COMPACT_TITLE_MARGIN,
   chooseCompactPlacement,
   chooseCounterPlacement,
+  compactHeaderFits,
   estimateCompactStripWidth,
   estimateCounterWidgetWidth,
   placeCounterHeaderItem,
@@ -22,8 +85,9 @@ import {
   resolveCounterPlacement,
 } from "../dayCountersLayout";
 import { counterToday } from "../counterState";
-import { setLanguage } from "src/core/i18n";
+import { setLanguage, t } from "src/core/i18n";
 import { sanitizeDayCounters } from "src/core/dayCounters";
+import { resetExclusiveMenuForTests } from "../exclusiveMenu";
 import type CalendarPlugin from "src/main";
 
 type CreateOpts = {
@@ -144,6 +208,11 @@ beforeAll(() => {
 
 beforeEach(() => {
   counterToday.set("2026-05-10");
+  resetExclusiveMenuForTests();
+  (
+    Menu as unknown as { instances: unknown[] }
+  ).instances.length = 0;
+  setLanguage("en");
 });
 
 function makePlugin(dc: ReturnType<typeof sanitizeDayCounters>) {
@@ -154,9 +223,31 @@ function makePlugin(dc: ReturnType<typeof sanitizeDayCounters>) {
         Promise.resolve(),
     ),
     openCounterNote: jest.fn((_ev: unknown) => Promise.resolve()),
+    revealDateInCalendar: jest.fn((_iso: string) => Promise.resolve()),
+    openDayCounters: jest.fn(() => Promise.resolve()),
     show: jest.fn((_modal: unknown) => undefined),
     app: {},
   };
+}
+
+interface FakeMenuItem {
+  title?: string;
+  icon?: string;
+  disabled?: boolean;
+  onClick?: (() => void) | null;
+  separator?: boolean;
+}
+interface FakeMenu {
+  items: FakeMenuItem[];
+  pos?: { x: number; y: number };
+  hidden: boolean;
+}
+function lastMenu(): FakeMenu {
+  const menus = (Menu as unknown as { instances: FakeMenu[] }).instances;
+  return menus[menus.length - 1];
+}
+function menuByTitle(menu: FakeMenu, title: string): FakeMenuItem | undefined {
+  return menu.items.find((i) => i.title === title);
 }
 
 function widget(t: ReturnType<typeof makePlugin>, variant: "sidebar" | "full" = "sidebar") {
@@ -201,7 +292,7 @@ function baseDc() {
 }
 
 describe("DayCountersWidget DOM", () => {
-  it("renders persistent compact signed values and mixed slots after repeated updates", () => {
+  it("renders persistent compact signed values and no permanent expanded panel", () => {
     const p = makePlugin(baseDc());
     const w = widget(p);
     for (let i = 0; i < 4; i++) w.update();
@@ -212,38 +303,19 @@ describe("DayCountersWidget DOM", () => {
     expect(items[0].textContent).toBe("🎄−1d");
     expect(items[1].textContent).toBe("💎+5d");
     expect(items[1].getAttribute("data-cwt-color")).toBe("#aabbcc");
+    expect(items[0].getAttribute("aria-haspopup")).toBe("menu");
     expect(w.compactEl.querySelector('[data-icon="hourglass"]')).toBeNull();
-    expect(w.compactEl.querySelector(".cwt-dc-disclosure")?.getAttribute("data-icon")).toBe(
-      "chevron-up",
-    );
-    expect(w.compactEl.querySelector(".cwt-dc-disclosure")?.getAttribute("aria-label")).toBe(
-      "Collapse day counters",
-    );
-    expect(w.compactEl.querySelector(".cwt-dc-disclosure")?.getAttribute("aria-expanded")).toBe(
-      "true",
-    );
-    const slots = w.contentEl.querySelectorAll(".cwt-dc-slot");
-    expect(slots).toHaveLength(2);
-    expect(slots[0].getAttribute("data-kind")).toBe("countdown");
-    expect(slots[1].getAttribute("data-kind")).toBe("countup");
-    expect(slots[0].textContent).toContain("🎄 Новый год");
-    expect(slots[0].textContent).toContain("1 d");
-    expect(slots[1].textContent).toContain("5 d");
-    expect(w.contentEl.querySelectorAll(".cwt-dc-dir[data-icon='hourglass']")).toHaveLength(1);
-    expect(w.contentEl.querySelectorAll(".cwt-dc-dir[data-icon='history']")).toHaveLength(1);
-    expect(w.contentEl.querySelectorAll(".cwt-dc-pick")).toHaveLength(2);
-    expect(w.contentEl.querySelectorAll(".cwt-dc-move")).toHaveLength(4);
+    expect(w.compactEl.querySelector(".cwt-dc-disclosure")).toBeNull();
+    expect(w.compactEl.querySelector(".cwt-dc-slot")).toBeNull();
+    expect("contentEl" in w).toBe(false);
   });
 
-  it("uses one visual tooltip per control (aria-label only, no duplicate title)", () => {
+  it("uses one visual tooltip per compact control (aria-label only, no duplicate title)", () => {
     const p = makePlugin(baseDc());
     const w = widget(p);
     w.update();
-    const controls = [
-      ...Array.from(w.compactEl.querySelectorAll<HTMLElement>("button")),
-      ...Array.from(w.contentEl.querySelectorAll<HTMLElement>("button")),
-    ];
-    expect(controls.length).toBeGreaterThan(0);
+    const controls = Array.from(w.compactEl.querySelectorAll<HTMLElement>("button"));
+    expect(controls).toHaveLength(2);
     for (const el of controls) {
       expect(el.getAttribute("aria-label")).toBeTruthy();
       expect(el.hasAttribute("title")).toBe(false);
@@ -271,25 +343,23 @@ describe("DayCountersWidget DOM", () => {
     const p = makePlugin(dc);
     const w = widget(p);
     w.update();
-    const items = w.compactEl.querySelectorAll(".cwt-dc-compact-item");
+    let items = w.compactEl.querySelectorAll(".cwt-dc-compact-item");
     expect(items).toHaveLength(3);
     expect(items[0].textContent).toBe("🎄−1d");
     expect(items[1].textContent).toBe("💎+5d");
     // No-emoji fallback uses the compact title, and day 0 is plain 0.
     expect(items[2].textContent).toBe("Сегодня0d");
-    expect(items[0].getAttribute("aria-label")).toBeTruthy();
 
-    // Russian unit.
     setLanguage("ru");
     w.update();
-    const ruItems = w.compactEl.querySelectorAll(".cwt-dc-compact-item");
-    expect(ruItems[0].textContent).toBe("🎄−1 д");
-    expect(ruItems[1].textContent).toBe("💎+5 д");
-    expect(ruItems[2].textContent).toBe("Сегодня0 д");
+    items = w.compactEl.querySelectorAll(".cwt-dc-compact-item");
+    expect(items[0].textContent).toBe("🎄−1 д");
+    expect(items[1].textContent).toBe("💎+5 д");
+    expect(items[2].textContent).toBe("Сегодня0 д");
     setLanguage("en");
   });
 
-  it("shows no reorder arrows when only one counter is visible", () => {
+  it("shows no reorder actions for one counter and opens a compact menu on click", async () => {
     const dc = baseDc();
     dc.slotCount = 1;
     dc.slots = ["c1", null, null];
@@ -297,15 +367,35 @@ describe("DayCountersWidget DOM", () => {
     const w = widget(p);
     w.update();
     expect(w.compactEl.querySelectorAll(".cwt-dc-compact-item")).toHaveLength(1);
-    expect(w.compactEl.querySelector(".cwt-dc-disclosure")).not.toBeNull();
-    expect(w.contentEl.querySelectorAll(".cwt-dc-slot")).toHaveLength(1);
-    expect(w.contentEl.querySelectorAll(".cwt-dc-move")).toHaveLength(0);
-    expect(w.contentEl.querySelectorAll(".cwt-dc-move-wrap")).toHaveLength(0);
-    // Primary picker arrow stays available.
-    expect(w.contentEl.querySelectorAll(".cwt-dc-pick")).toHaveLength(1);
+    w.compactEl
+      .querySelector<HTMLButtonElement>(".cwt-dc-compact-item")!
+      .getBoundingClientRect = () =>
+      ({
+        left: 12,
+        top: 4,
+        right: 70,
+        bottom: 22,
+        width: 58,
+        height: 18,
+        x: 12,
+        y: 4,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    w.compactEl.querySelector<HTMLButtonElement>(".cwt-dc-compact-item")!.click();
+    const menu = lastMenu();
+    expect(menu.pos).toEqual({ x: 12, y: 26 });
+    expect(menuByTitle(menu, t("dc.widget.choose"))).toBeTruthy();
+    expect(menuByTitle(menu, t("dc.action.openNote"))).toBeTruthy();
+    expect(menuByTitle(menu, t("dc.action.goToDate"))).toBeTruthy();
+    expect(menuByTitle(menu, t("dc.widget.manager"))).toBeTruthy();
+    expect(menuByTitle(menu, t("dc.menu.moveLeft"))).toBeUndefined();
+    expect(menuByTitle(menu, t("dc.menu.moveRight"))).toBeUndefined();
+    // Clicking a compact value opens the menu, not the note directly.
+    await flush();
+    expect(p.openCounterNote).not.toHaveBeenCalled();
   });
 
-  it("clicking compact values opens notes and does not bubble to title/nav; picker stays in expanded content", async () => {
+  it("compact menu actions choose event, open note/date and manager; does not bubble to title/nav", async () => {
     const p = makePlugin(baseDc());
     const w = widget(p);
     w.update();
@@ -317,154 +407,122 @@ describe("DayCountersWidget DOM", () => {
     title.addEventListener("click", titleClick);
     const navClick = jest.fn();
     nav.addEventListener("click", navClick);
-    nav.append(title, w.compactEl, w.contentEl);
+    nav.append(title, w.compactEl);
     expect(title.contains(w.compactEl)).toBe(false);
-    w.compactEl.querySelector<HTMLButtonElement>(".cwt-dc-compact-item")?.click();
+
+    w.compactEl.querySelector<HTMLButtonElement>(".cwt-dc-compact-item")!.click();
+    let menu = lastMenu();
+    menuByTitle(menu, t("dc.widget.choose"))?.onClick?.();
+    expect(p.show).toHaveBeenCalledTimes(1);
+    expect(titleClick).not.toHaveBeenCalled();
+    expect(navClick).not.toHaveBeenCalled();
+
+    w.compactEl.querySelector<HTMLButtonElement>(".cwt-dc-compact-item")!.click();
+    menu = lastMenu();
+    menuByTitle(menu, t("dc.action.openNote"))?.onClick?.();
     await flush();
     expect(p.openCounterNote).toHaveBeenCalledTimes(1);
     expect((p.openCounterNote.mock.calls[0][0] as { id: string }).id).toBe("c1");
-    w.contentEl.querySelector<HTMLButtonElement>(".cwt-dc-body")?.click();
+
+    w.compactEl.querySelector<HTMLButtonElement>(".cwt-dc-compact-item")!.click();
+    menu = lastMenu();
+    menuByTitle(menu, t("dc.action.goToDate"))?.onClick?.();
     await flush();
-    expect(p.openCounterNote).toHaveBeenCalledTimes(2);
-    expect(navClick).not.toHaveBeenCalled();
-    expect(titleClick).not.toHaveBeenCalled();
-    w.contentEl.querySelectorAll<HTMLButtonElement>(".cwt-dc-pick")[1].click();
+    expect(p.revealDateInCalendar).toHaveBeenCalledWith("2026-05-11");
+
+    w.compactEl.querySelector<HTMLButtonElement>(".cwt-dc-compact-item")!.click();
+    menu = lastMenu();
+    menuByTitle(menu, t("dc.widget.manager"))?.onClick?.();
     await flush();
-    expect(p.show).toHaveBeenCalledTimes(1);
-    title.click();
-    expect(titleClick).toHaveBeenCalledTimes(1);
+    expect(p.openDayCounters).toHaveBeenCalledTimes(1);
   });
 
-  it("disclosure hides only expanded content; compact values stay visible and state persists", async () => {
+  it("menu reorder works on occupied slots and disables edge actions", async () => {
     const dc = baseDc();
     const p = makePlugin(dc);
     const w = widget(p);
     w.update();
-    const compact = w.compactEl;
-    w.compactEl.querySelector<HTMLButtonElement>(".cwt-dc-disclosure")!.click();
-    await flush();
-    expect(p.writeOptions).toHaveBeenCalledTimes(1);
-    const patch = (p.writeOptions.mock.calls[0][0] as (o: unknown) => unknown)({
-      dayCounters: dc,
-    }) as { dayCounters: { collapsed: boolean; collapsedFull: boolean } };
-    expect(patch.dayCounters.collapsed).toBe(true);
-    expect(patch.dayCounters.collapsedFull).toBe(false);
+    const items = w.compactEl.querySelectorAll<HTMLButtonElement>(".cwt-dc-compact-item");
 
-    p.options.dayCounters = { ...dc, collapsed: true };
-    w.update();
-    expect(w.compactEl).toBe(compact);
-    expect(w.compactEl.querySelectorAll(".cwt-dc-compact-item")).toHaveLength(2);
-    expect(w.compactEl.textContent).toContain("🎄−1d");
-    expect(w.compactEl.textContent).toContain("💎+5d");
-    expect(w.compactEl.querySelector(".cwt-dc-disclosure")?.getAttribute("aria-label")).toBe(
-      "Expand day counters",
-    );
-    expect(w.compactEl.querySelector(".cwt-dc-disclosure")?.getAttribute("aria-expanded")).toBe(
-      "false",
-    );
-    expect(w.contentEl.querySelectorAll(".cwt-dc-slot")).toHaveLength(0);
-    expect(w.contentEl.isConnected).toBe(false);
-
-    w.compactEl.querySelector<HTMLButtonElement>(".cwt-dc-disclosure")!.click();
-    await flush();
-    const expandPatch = (p.writeOptions.mock.calls[1][0] as (o: unknown) => unknown)({
-      dayCounters: { ...dc, collapsed: true },
-    }) as { dayCounters: { collapsed: boolean } };
-    expect(expandPatch.dayCounters.collapsed).toBe(false);
-    p.options.dayCounters = { ...dc, ...expandPatch.dayCounters };
-    w.update();
-    expect(w.contentEl.querySelectorAll(".cwt-dc-slot")).toHaveLength(2);
-    expect(w.contentEl.textContent).toContain("🎄 Новый год");
-    expect(w.contentEl.textContent).toContain("💎 Запуск");
-    expect(w.compactEl.querySelectorAll(".cwt-dc-compact-item")).toHaveLength(2);
-  });
-
-  it("moves a slot with the accessible up/down buttons and clears empty widget", async () => {
-    const dc = baseDc();
-    const p = makePlugin(dc);
-    const w = widget(p);
-    w.update();
-    const moveButtons = w.contentEl.querySelectorAll<HTMLButtonElement>(".cwt-dc-move");
-    moveButtons[1].click(); // move slot 0 right
+    items[1].click();
+    let menu = lastMenu();
+    expect(menuByTitle(menu, t("dc.menu.moveLeft"))?.disabled).toBe(false);
+    expect(menuByTitle(menu, t("dc.menu.moveRight"))?.disabled).toBe(true);
+    menuByTitle(menu, t("dc.menu.moveLeft"))?.onClick?.();
     await flush();
     const patch = (p.writeOptions.mock.calls[0][0] as (o: unknown) => unknown)({
       dayCounters: dc,
     }) as { dayCounters: { slots: Array<string | null> } };
     expect(patch.dayCounters.slots.slice(0, 2)).toEqual(["u1", "c1"]);
 
-    // Disabled widget detaches compact values and content completely.
-    const host = document.createElement("div");
-    document.body.append(host);
-    host.append(w.compactEl, w.contentEl);
-    p.options.dayCounters = { ...dc, showInSidebar: false };
-    w.update();
-    expect(w.compactEl.isConnected).toBe(false);
-    expect(w.contentEl.isConnected).toBe(false);
-    expect(host.childElementCount).toBe(0);
-    expect(w.compactEl.classList.contains("is-visible")).toBe(false);
-    host.remove();
+    items[0].click();
+    menu = lastMenu();
+    expect(menuByTitle(menu, t("dc.menu.moveLeft"))?.disabled).toBe(true);
+    expect(menuByTitle(menu, t("dc.menu.moveRight"))?.disabled).toBe(false);
   });
 
-  it("supports cards style, label fallbacks and full-calendar compact values", () => {
+  it("drag-and-drop on compact values reorders slots without visible handles", async () => {
     const dc = baseDc();
-    dc.showInFullCalendar = false;
-    dc.style = "cards";
-    dc.labelFormat = "emoji";
-    dc.events[1].emoji = "";
+    const p = makePlugin(dc);
+    const w = widget(p);
+    w.update();
+    const items = w.compactEl.querySelectorAll<HTMLButtonElement>(".cwt-dc-compact-item");
+    const store: Record<string, string> = {};
+    const dataTransfer = {
+      setData: (k: string, v: string) => {
+        store[k] = v;
+      },
+      getData: (k: string) => store[k] ?? "",
+    };
+    const dragStart = new Event("dragstart", { bubbles: true });
+    Object.defineProperty(dragStart, "dataTransfer", { value: dataTransfer });
+    items[0].dispatchEvent(dragStart);
+    const drop = new Event("drop", { bubbles: true });
+    Object.defineProperty(drop, "dataTransfer", { value: dataTransfer });
+    items[1].dispatchEvent(drop);
+    await flush();
+    const patch = (p.writeOptions.mock.calls[0][0] as (o: unknown) => unknown)({
+      dayCounters: dc,
+    }) as { dayCounters: { slots: Array<string | null> } };
+    expect(patch.dayCounters.slots.slice(0, 2)).toEqual(["u1", "c1"]);
+  });
+
+  it("support full-calendar compact values without any permanent panel or discarded values", () => {
+    const dc = baseDc();
+    dc.collapsedFull = true;
     const p = makePlugin(dc);
     const full = widget(p, "full");
-    expect(full.update()).toBe(false);
-    expect(full.compactEl.classList.contains("is-visible")).toBe(false);
-    p.options.dayCounters = {
-      ...dc,
-      showInFullCalendar: true,
-      labelFormat: "emoji",
-      events: dc.events.map((e) => (e.id === "u1" ? { ...e, emoji: "" } : e)),
-    };
     expect(full.update()).toBe(true);
     expect(full.compactEl.querySelectorAll(".cwt-dc-compact-item")).toHaveLength(2);
-    // No-emoji fallback uses the compact title in the persistent strip.
-    expect(full.compactEl.querySelectorAll(".cwt-dc-compact-item")[1].textContent).toBe(
-      "Запуск+5d",
-    );
-    expect(full.contentEl.classList.contains("is-cards")).toBe(true);
-    expect(full.contentEl.querySelectorAll(".cwt-dc-slot")).toHaveLength(2);
-    // emoji-only falls back to title when there is no emoji in expanded content
-    expect(full.contentEl.querySelectorAll(".cwt-dc-label")[1].textContent).toBe("Запуск");
+    expect(full.compactEl.querySelector(".cwt-dc-slot")).toBeNull();
+    expect("contentEl" in full).toBe(false);
+    full.compactEl.querySelector<HTMLButtonElement>(".cwt-dc-compact-item")!.click();
+    expect(lastMenu().items.length).toBeGreaterThan(0);
 
-    // collapsedFull hides only expanded content, keeping compact values.
-    p.options.dayCounters = { ...p.options.dayCounters, collapsedFull: true };
+    p.options.dayCounters = { ...dc, showInFullCalendar: false };
     full.update();
-    expect(full.contentEl.querySelectorAll(".cwt-dc-slot")).toHaveLength(0);
-    expect(full.contentEl.isConnected).toBe(false);
-    expect(full.compactEl.querySelectorAll(".cwt-dc-compact-item")).toHaveLength(2);
+    expect(full.compactEl.isConnected).toBe(false);
+    expect(full.compactEl.classList.contains("is-visible")).toBe(false);
   });
 
-  it("supports all label formats, alignment classes and compound emoji", () => {
+  it("supports alignment classes, compound emoji and custom colours on compact values", () => {
     const base = baseDc();
     base.events = base.events.map((e) =>
-      e.id === "c1" ? { ...e, title: "Семья", emoji: "👨‍👩‍👧‍👦" } : e,
+      e.id === "c1" ? { ...e, title: "Семья", emoji: "👨‍👩‍👧‍👦", color: "red" } : e,
     );
-    for (const format of ["emoji", "emoji-title", "title"] as const) {
-      for (const align of ["left", "center", "right"] as const) {
-        const p = makePlugin({ ...base, labelFormat: format, align, style: "chips" });
-        const w = widget(p);
-        w.update();
-        expect(w.contentEl.classList.contains(`is-align-${align}`)).toBe(true);
-        expect(w.compactEl.classList.contains(`is-align-${align}`)).toBe(true);
-        expect(w.contentEl.classList.contains("is-chips")).toBe(true);
-        const label = w.contentEl.querySelectorAll(".cwt-dc-label")[0].textContent;
-        if (format === "emoji") expect(label).toBe("👨‍👩‍👧‍👦");
-        if (format === "emoji-title") expect(label).toBe("👨‍👩‍👧‍👦 Семья");
-        if (format === "title") expect(label).toBe("Семья");
-        expect(w.compactEl.querySelectorAll(".cwt-dc-compact-item")[0].textContent).toBe(
-          "👨‍👩‍👧‍👦−1d",
-        );
-      }
+    for (const align of ["left", "center", "right"] as const) {
+      const p = makePlugin({ ...base, align });
+      const w = widget(p);
+      w.update();
+      expect(w.compactEl.classList.contains(`is-align-${align}`)).toBe(true);
+      const items = w.compactEl.querySelectorAll(".cwt-dc-compact-item");
+      expect(items[0].textContent).toBe("👨‍👩‍👧‍👦−1d");
+      expect(items[0].getAttribute("data-cwt-color")).toBe("red");
+      expect(items[0].querySelector(".cwt-dc-compact-emoji")?.textContent).toBe("👨‍👩‍👧‍👦");
     }
   });
 
-  it("handles long compact fallback titles and large signed values without replacing values with counts", () => {
+  it("handles long fallback titles and large signed values without replacing values with counts", () => {
     const dc = sanitizeDayCounters({
       ...baseDc(),
       events: [
@@ -498,8 +556,23 @@ describe("DayCountersWidget DOM", () => {
     expect(w.compactEl.textContent).not.toBe("2");
     expect(w.compactEl.querySelector(".cwt-dc-compact-value")?.textContent).toBe("−3d");
   });
-});
 
+  it("detaches compact values completely when the widget is disabled", () => {
+    const dc = baseDc();
+    const p = makePlugin(dc);
+    const w = widget(p);
+    w.update();
+    const host = document.createElement("div");
+    document.body.append(host);
+    host.append(w.compactEl);
+    p.options.dayCounters = { ...dc, showInSidebar: false };
+    w.update();
+    expect(w.compactEl.isConnected).toBe(false);
+    expect(host.childElementCount).toBe(0);
+    expect(w.compactEl.classList.contains("is-visible")).toBe(false);
+    host.remove();
+  });
+});
 describe("sidebar placement (jsdom)", () => {
   it("chooses header only when width fits; uses actual label mode, slots, collapse and reserved nav width", () => {
     expect(
@@ -801,6 +874,21 @@ describe("sidebar placement (jsdom)", () => {
     calendarEl.remove();
   });
 
+  it("uses actual free header space (not inflated thresholds) for one short counter", () => {
+    // CSS contract: 8 px after title, 6 px between counters, 4 px header slack.
+    expect(COMPACT_TITLE_MARGIN).toBe(8);
+    expect(COMPACT_ITEM_GAP).toBe(6);
+    // Real Obsidian 1.15 measurement at a 360px RU sidebar: free=40,
+    // one emoji counter=47 -> row; at 380px sidebar free=60 -> fits header.
+    expect(compactHeaderFits(40.1, 46.6)).toBe(false);
+    expect(compactHeaderFits(60.1, 46.6)).toBe(true);
+    expect(compactHeaderFits(47 + 8 + 4, 47)).toBe(true);
+    expect(compactHeaderFits(47 + 8 + 3.9, 47)).toBe(false);
+    expect(compactHeaderFits(0, 47)).toBe(false);
+    expect(compactHeaderFits(100, 0)).toBe(false);
+    expect(compactHeaderFits(NaN, 47)).toBe(false);
+  });
+
   it("estimates and places the compact strip from actual labels/values (no count-only replacement)", () => {
     const one = [{ label: "🎄", emojiOnly: true, valueText: "−3d" }];
     const three = [
@@ -820,14 +908,17 @@ describe("sidebar placement (jsdom)", () => {
     );
     // Narrow sidebar -> above, wide -> header; values themselves affect width.
     expect(
-      chooseCompactPlacement({ panelWidth: 240, reservedWidth: 170, items: one }),
+      chooseCompactPlacement({ panelWidth: 200, reservedWidth: 170, items: one }),
     ).toBe("above");
     expect(
       chooseCompactPlacement({ panelWidth: 420, reservedWidth: 170, items: one }),
     ).toBe("header");
     expect(
-      chooseCompactPlacement({ panelWidth: 360, reservedWidth: 170, items: three }),
+      chooseCompactPlacement({ panelWidth: 340, reservedWidth: 170, items: three }),
     ).toBe("above");
+    expect(
+      chooseCompactPlacement({ panelWidth: 380, reservedWidth: 170, items: three }),
+    ).toBe("header");
     expect(
       chooseCompactPlacement({ panelWidth: 0, reservedWidth: 0, items: one }),
     ).toBe("above");

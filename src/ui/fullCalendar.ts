@@ -194,7 +194,6 @@ export default class FullCalendarView extends ItemView {
     );
     if (!active) {
       widget.compactEl.detach();
-      widget.contentEl.detach();
       host.removeClass("has-widget");
       return;
     }
@@ -202,13 +201,6 @@ export default class FullCalendarView extends ItemView {
     widget.update();
     if (widget.compactEl.parentElement !== host) {
       host.append(widget.compactEl);
-    }
-    if (widget.isExpanded()) {
-      if (widget.contentEl.parentElement !== host) {
-        host.append(widget.contentEl);
-      }
-    } else {
-      widget.contentEl.detach();
     }
   }
 

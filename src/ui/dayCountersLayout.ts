@@ -74,18 +74,33 @@ export interface ICompactStripItem {
   valueText: string;
 }
 
-export const COMPACT_DISCLOSURE_WIDTH = 18;
 export const COMPACT_ITEM_GAP = 6;
 export const COMPACT_TITLE_MARGIN = 8;
+/** Extra breathing room before nav controls; never a heuristic min width. */
+export const COMPACT_HEADER_SLACK = 4;
+
+/**
+ * Decide header placement from the actual rendered free space and rendered
+ * strip width (plus the 8 px gap after the month title and 4 px safety slack).
+ */
+export function compactHeaderFits(availableWidth: number, stripWidth: number): boolean {
+  return (
+    Number.isFinite(availableWidth) &&
+    Number.isFinite(stripWidth) &&
+    availableWidth > 0 &&
+    stripWidth > 0 &&
+    availableWidth >= stripWidth + COMPACT_TITLE_MARGIN + COMPACT_HEADER_SLACK
+  );
+}
 
 export function estimateCompactStripWidth(items: ICompactStripItem[]): number {
   if (!items.length) return 0;
   const itemsWidth = items.reduce((sum, item) => {
-    const labelW = item.emojiOnly ? 20 : textWidth(item.label, 96);
+    const labelW = item.emojiOnly ? 20 : textWidth(item.label, 72);
     const valueW = textWidth(item.valueText, 90);
-    return sum + Math.max(30, Math.ceil(labelW + valueW + 10));
+    return sum + Math.max(24, Math.ceil(labelW + 4 + valueW));
   }, 0);
-  return itemsWidth + items.length * COMPACT_ITEM_GAP + COMPACT_DISCLOSURE_WIDTH + 2;
+  return itemsWidth + (items.length - 1) * COMPACT_ITEM_GAP + 2;
 }
 
 /** Auto placement for the persistent compact values: header if it fits, else above grid. */

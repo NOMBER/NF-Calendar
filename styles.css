@@ -1674,21 +1674,7 @@
 }
 
 /* ===== Day counters (1.3.0) ===== */
-.cwt-dc-widget {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: 100%;
-  color: var(--text-normal);
-  font-size: var(--font-ui-small);
-}
-
-.cwt-dc-widget.is-align-left { justify-content: flex-start; }
-.cwt-dc-widget.is-align-center { justify-content: center; }
-.cwt-dc-widget.is-align-right { justify-content: flex-end; }
-
-/* Persistent compact values next to the month title (no frame/background). */
+/* Persistent plain-text compact values next to the month title. */
 .cwt-dc-compact {
   display: inline-flex;
   align-items: center;
@@ -1698,7 +1684,7 @@
   min-width: 0;
   max-width: 100%;
   color: var(--text-normal);
-  font-size: var(--font-ui-small);
+  font-size: clamp(11px, var(--font-ui-smaller, 12px), 12px);
   line-height: 1.2;
 }
 
@@ -1706,31 +1692,66 @@
 .cwt-dc-compact.is-align-center { justify-content: center; }
 .cwt-dc-compact.is-align-right { justify-content: flex-end; }
 
-.cwt-dc-compact-item {
+/* High-specificity reset for Obsidian's default themed button styles. */
+.cwt-dc-compact .cwt-dc-compact-item,
+.cwt-view .nav .cwt-dc-compact .cwt-dc-compact-item,
+.cwt-dc-fc-host .cwt-dc-compact .cwt-dc-compact-item {
   display: inline-flex;
-  align-items: baseline;
-  gap: 2px;
+  align-items: center;
+  gap: 4px;
   flex: 0 0 auto;
   width: auto;
   height: auto;
+  min-width: 0;
   min-height: 0;
-  padding: 1px 3px;
   margin: 0;
+  padding: 0;
+  appearance: none;
+  -webkit-appearance: none;
   border: none;
-  border-radius: var(--radius-s);
-  background: transparent;
+  border-radius: 0;
+  background: none;
+  background-color: transparent;
+  background-image: none;
   box-shadow: none;
-  color: var(--text-normal);
+  text-shadow: none;
+  color: inherit;
+  font: inherit;
+  font-family: inherit;
   font-size: inherit;
   font-weight: inherit;
   line-height: 1.2;
   white-space: nowrap;
   cursor: pointer;
+  text-align: left;
+  text-decoration: none;
+  transform: none;
 }
 
-.cwt-dc-compact-item:hover,
-.cwt-dc-compact-item:focus-visible {
-  background-color: var(--background-modifier-hover);
+.cwt-dc-compact .cwt-dc-compact-item:hover,
+.cwt-dc-compact .cwt-dc-compact-item:active,
+.cwt-dc-compact .cwt-dc-compact-item:focus,
+.cwt-view .nav .cwt-dc-compact .cwt-dc-compact-item:hover,
+.cwt-view .nav .cwt-dc-compact .cwt-dc-compact-item:focus-visible,
+.cwt-dc-fc-host .cwt-dc-compact .cwt-dc-compact-item:hover,
+.cwt-dc-fc-host .cwt-dc-compact .cwt-dc-compact-item:focus-visible {
+  border: none;
+  background: none;
+  background-color: transparent;
+  box-shadow: none;
+  color: inherit;
+}
+
+.cwt-dc-compact .cwt-dc-compact-item:hover {
+  filter: brightness(1.08);
+}
+
+.cwt-dc-compact .cwt-dc-compact-item:focus-visible,
+.cwt-view .nav .cwt-dc-compact .cwt-dc-compact-item:focus-visible,
+.cwt-dc-fc-host .cwt-dc-compact .cwt-dc-compact-item:focus-visible {
+  outline: 1px solid var(--interactive-accent);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 
 .cwt-dc-compact-item[data-kind="countdown"] {
@@ -1750,7 +1771,7 @@
 
 .cwt-dc-compact-label {
   display: inline-block;
-  max-width: 96px;
+  max-width: 72px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1764,35 +1785,8 @@
   white-space: nowrap;
 }
 
-.cwt-dc-disclosure {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 18px;
-  height: 18px;
-  min-width: 18px;
-  padding: 2px;
-  margin: 0;
-  border: none;
-  border-radius: var(--radius-s);
-  background: transparent;
-  box-shadow: none;
-  color: var(--text-muted);
-  opacity: 0.75;
-}
-
-.cwt-dc-disclosure:hover,
-.cwt-dc-disclosure:focus-visible {
-  color: var(--text-normal);
-  background-color: var(--background-modifier-hover);
-  opacity: 1;
-}
-
-.cwt-dc-disclosure svg {
-  width: 13px;
-  height: 13px;
-}
+.cwt-dc-compact-item.is-dragging { opacity: 0.5; }
+.cwt-dc-compact-item.is-dragover { outline: 1px dashed var(--interactive-accent); }
 
 .cwt-view .nav .cwt-dc-compact {
   flex: 0 0 auto;
@@ -1801,190 +1795,11 @@
 }
 
 /* When compact counters are present keep the month title and navigation
-   buttons fixed while expanded content fills only the remaining space. */
+   fixed; compact values never squeeze Today or month arrows. */
 .cwt-view .nav:has(.cwt-dc-compact) .title,
 .cwt-view .nav:has(.cwt-dc-compact) .right-nav {
   flex: 0 0 auto;
 }
-
-.cwt-dc-widget .cwt-dc-bar {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: 100%;
-  width: 100%;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-}
-
-.cwt-view .nav .cwt-dc-widget {
-  flex: 1 1 auto;
-  min-width: 0;
-  margin: 0 2px;
-}
-
-.cwt-dc-slots {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-  flex: 1 1 auto;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.cwt-dc-widget.is-align-left .cwt-dc-slots { justify-content: flex-start; }
-.cwt-dc-widget.is-align-center .cwt-dc-slots { justify-content: center; }
-.cwt-dc-widget.is-align-right .cwt-dc-slots { justify-content: flex-end; }
-
-.cwt-dc-slot {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-  max-width: 100%;
-  border: 1px solid var(--background-modifier-border);
-  border-left: 3px solid var(--cwt-c, var(--cwt-dc-dir, var(--interactive-accent)));
-  border-radius: var(--radius-s);
-  background-color: var(--background-secondary);
-  color: var(--text-normal);
-  padding: 1px 2px;
-}
-
-.cwt-dc-slot[data-kind="countdown"] { --cwt-dc-dir: var(--color-blue, #086ddd); }
-.cwt-dc-slot[data-kind="countup"] { --cwt-dc-dir: var(--color-green, #08b94e); }
-
-.cwt-dc-widget.is-cards .cwt-dc-slot {
-  background-color: var(--background-primary);
-  border-radius: var(--radius-m);
-  padding: 4px 6px;
-  box-shadow: var(--shadow-s);
-}
-
-.cwt-dc-widget.is-cards .cwt-dc-body {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0;
-}
-
-.cwt-dc-body {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: 100%;
-  height: auto;
-  padding: 2px 4px;
-  border: none;
-  border-radius: var(--radius-s);
-  background: transparent;
-  box-shadow: none;
-  color: inherit;
-  font-size: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.cwt-dc-body:hover,
-.cwt-dc-body:focus-visible {
-  background-color: var(--background-modifier-hover);
-}
-
-.cwt-dc-dir {
-  display: inline-flex;
-  flex: 0 0 auto;
-  color: var(--cwt-c, var(--cwt-dc-dir, var(--interactive-accent)));
-}
-
-.cwt-dc-dir svg { width: 12px; height: 12px; }
-
-.cwt-dc-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 180px;
-  min-width: 0;
-}
-
-.cwt-dc-value {
-  font-weight: 600;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.cwt-dc-pick,
-.cwt-dc-move {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  min-width: 22px;
-  padding: 3px;
-  border-radius: var(--radius-s);
-  background: transparent;
-  box-shadow: none;
-  color: var(--text-normal);
-}
-
-.cwt-dc-pick {
-  border: 1px solid var(--background-modifier-border);
-  background-color: var(--background-primary);
-  opacity: 1;
-  color: var(--text-normal);
-}
-
-.cwt-dc-move {
-  width: 19px;
-  height: 19px;
-  min-width: 19px;
-  padding: 2px;
-  color: var(--text-muted);
-}
-
-.cwt-dc-pick:hover,
-.cwt-dc-move:hover,
-.cwt-dc-pick:focus-visible,
-.cwt-dc-move:focus-visible {
-  color: var(--text-normal);
-  background-color: var(--background-modifier-hover);
-}
-
-/* Reorder buttons float over the chip, so showing them never changes width
-   or triggers a layout recalculation. */
-.cwt-dc-move-wrap {
-  position: absolute;
-  right: 24px;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 2;
-  display: none;
-  align-items: center;
-  gap: 0;
-  padding: 1px;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: var(--radius-s);
-  background-color: var(--background-primary);
-  box-shadow: var(--shadow-s);
-  opacity: 1;
-}
-
-.cwt-dc-slot:hover .cwt-dc-move-wrap,
-.cwt-dc-slot:focus-within .cwt-dc-move-wrap {
-  display: inline-flex;
-}
-
-/* Touch devices keep visible accessible reorder buttons (overlay, no width change). */
-@media (hover: none), (pointer: coarse) {
-  .cwt-dc-move-wrap {
-    display: inline-flex;
-  }
-}
-
-.cwt-dc-slot.is-dragging { opacity: 0.45; }
-.cwt-dc-slot.is-dragover { outline: 2px dashed var(--interactive-accent); }
 
 .cwt-dc-row {
   display: flex;
@@ -2002,8 +1817,7 @@
   padding: 2px 8px 4px;
 }
 
-.cwt-dc-row .cwt-dc-compact,
-.cwt-dc-row .cwt-dc-widget {
+.cwt-dc-row .cwt-dc-compact {
   width: 100%;
   max-width: 100%;
 }
@@ -2022,14 +1836,8 @@
 }
 
 .cwt-dc-fc-host .cwt-dc-compact {
+  width: 100%;
   margin-left: 0;
-}
-
-.cwt-dc-fc-host .cwt-dc-content {
-  flex: 1 1 240px;
-  width: auto;
-  min-width: 0;
-  max-width: 100%;
   flex-wrap: wrap;
 }
 
@@ -2322,12 +2130,8 @@
 
 .cwt-dc-toggle .setting-item-description:empty { display: none; }
 
-.is-phone .cwt-dc-move-wrap { display: inline-flex; opacity: 1; }
-.is-phone .cwt-dc-pick,
-.is-phone .cwt-dc-move { width: 28px; height: 28px; min-width: 28px; }
 .is-phone .cwt-dc-action { width: 34px; height: 34px; }
 .is-phone .cwt-dc-manager { padding: var(--size-4-2); }
-.is-phone .cwt-dc-label { max-width: 120px; }
 .is-phone .cwt-dc-card { padding: var(--size-4-2); }
 
 /* ===== 1.3.1: editor field grid and emoji picker ===== */

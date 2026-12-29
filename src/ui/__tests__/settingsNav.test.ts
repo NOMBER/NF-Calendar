@@ -82,8 +82,8 @@ describe("settings nav groups and scroll container", () => {
     const css = fs.readFileSync(path.join(__dirname, "../../../styles.css"), "utf8");
     const navBlock = /\.cwt-settings-nav\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
     expect(navBlock).not.toContain("position: sticky");
-    const rowWidgetBlock = /\.cwt-dc-row\s+\.cwt-dc-widget\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
-    expect(rowWidgetBlock).not.toContain("justify-content: center");
+    const rowCompactBlock = /\.cwt-dc-row\s+\.cwt-dc-compact\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
+    expect(rowCompactBlock).not.toContain("justify-content: center");
 
     const source = fs.readFileSync(
       path.join(__dirname, "../settingsTab.ts"),
@@ -102,26 +102,47 @@ describe("settings nav groups and scroll container", () => {
     );
     expect(viewSource).not.toContain("calendarEl.append(row)");
 
-    // 1.3.2/1.3.3: compact values styling, gap ~8px, overlay arrows, single tooltip.
+    // 1.3.4: minimal plain-text compact values; no frame/background/disclosure.
     const navCompactBlock =
       /\.cwt-view\s+\.nav\s+\.cwt-dc-compact\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
     const margin = /margin-left:\s*(\d+)px/.exec(navCompactBlock);
     expect(margin).not.toBeNull();
     expect(Number(margin?.[1])).toBeGreaterThanOrEqual(7);
     expect(Number(margin?.[1])).toBeLessThanOrEqual(9);
-    const compactItemBlock = /\.cwt-dc-compact-item\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
+    expect(navCompactBlock).toContain("flex: 0 0 auto");
+    const compactItemBlock =
+      /\.cwt-dc-fc-host\s+\.cwt-dc-compact\s+\.cwt-dc-compact-item\s*\{([\s\S]*?)\}/.exec(
+        css,
+      )?.[1] ?? "";
     expect(compactItemBlock).toContain("border: none");
-    expect(compactItemBlock).toContain("background: transparent");
+    expect(compactItemBlock).toContain("background-color: transparent");
+    expect(compactItemBlock).toContain("appearance: none");
+    expect(compactItemBlock).toContain("padding: 0");
+    // High-specificity scoped reset must beat Obsidian's themed button rules.
+    expect(css).toContain(".cwt-view .nav .cwt-dc-compact .cwt-dc-compact-item");
     const compactValueBlock =
       /\.cwt-dc-compact-value\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
     expect(compactValueBlock).toContain("color: var(--cwt-c, var(--cwt-dc-c))");
     expect(css).toContain('[data-kind="countdown"]');
     expect(css).toContain('[data-kind="countup"]');
-    const moveWrapBlock = /\.cwt-dc-move-wrap\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
-    expect(moveWrapBlock).toContain("position: absolute");
-    const pickBlock = /\.cwt-dc-pick\s*\{([\s\S]*?)\}/.exec(css)?.[1] ?? "";
-    expect(pickBlock).toContain("opacity: 1");
-    expect(pickBlock).not.toContain("display: none");
+    // No permanent expanded panel, disclosure or old rich-control styles remain.
+    expect(css).not.toContain(".cwt-dc-disclosure");
+    expect(css).not.toContain(".cwt-dc-expand");
+    expect(css).not.toContain(".cwt-dc-widget");
+    expect(css).not.toContain(".cwt-dc-move-wrap");
+    expect(css).not.toMatch(/\.cwt-dc-pick\s*\{/);
+    expect(css).not.toMatch(/\.cwt-dc-slot\s*\{/);
+    expect(css).not.toMatch(/\.cwt-dc-body\s*\{/);
+    const widgetSource = fs.readFileSync(path.join(__dirname, "../dayCounters.ts"), "utf8");
+    expect(widgetSource).not.toContain("cwt-dc-disclosure");
+    expect(widgetSource).not.toContain("contentEl");
+    expect(widgetSource).not.toContain('"hourglass"');
+    expect(widgetSource).toContain("showExclusiveMenu");
+    expect(widgetSource).toContain("dc.widget.choose");
+    expect(widgetSource).toContain("dc.action.openNote");
+    expect(widgetSource).toContain("dc.action.goToDate");
+    expect(widgetSource).toContain("dc.menu.moveLeft");
+    expect(widgetSource).toContain("dc.widget.manager");
     const managerSource = fs.readFileSync(
       path.join(__dirname, "../dayCountersView.ts"),
       "utf8",
@@ -136,5 +157,7 @@ describe("settings nav groups and scroll container", () => {
     );
     expect(fullCalendarSource).toContain("widget.compactEl");
     expect(fullCalendarSource).not.toContain("toggleEl");
+    expect(fullCalendarSource).not.toContain("widget.contentEl");
+    expect(fullCalendarSource).not.toContain("widget.isExpanded");
   });
 });
